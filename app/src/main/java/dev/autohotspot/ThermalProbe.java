@@ -7,8 +7,6 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -40,16 +38,13 @@ public final class ThermalProbe {
             Reading hal = fromThermalService();
             if (hal != null) return describe(result, hal.celsius, "thermalservice:" + hal.name);
         }
-        result.put("ok", true);
-        result.put("celsius", JSONObject.NULL);
-        result.put("source", "unavailable");
-        return result;
+        return describe(result, null, "unavailable");
     }
 
-    private static JSONObject describe(JSONObject target, double celsius, String source) {
+    private static JSONObject describe(JSONObject target, Double celsius, String source) {
         try {
             target.put("ok", true);
-            target.put("celsius", Math.round(celsius * 10.0) / 10.0);
+            target.put("celsius", celsius == null ? JSONObject.NULL : Math.round(celsius * 10.0) / 10.0);
             target.put("source", source);
         } catch (Exception ignored) { }
         return target;
