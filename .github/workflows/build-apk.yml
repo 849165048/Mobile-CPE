@@ -109,7 +109,7 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Mobile-CPE-${{ github.ref_name }}-${{ inputs.build_type }}-${{ github.run_number }}
+          name: Mobile-CPE-${{ inputs.build_type }}-${{ github.run_number }}
           path: out/*.apk
           if-no-files-found: error
           retention-days: 30
