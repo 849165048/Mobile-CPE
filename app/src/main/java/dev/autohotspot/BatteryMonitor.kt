@@ -50,9 +50,14 @@ internal class BatteryMonitor(context: Context) : AutoCloseable {
                 intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
         }
         Router.update { current ->
+            // EXTRA_TEMPERATURE is tenths of a degree and only rides on the sticky
+            // battery broadcast, so a power plug event must keep the last reading.
+            val tenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+            val temperature = if (tenths != Int.MIN_VALUE && tenths > 0) tenths / 10.0 else current.batteryTempC
             val next = percent ?: current.batteryLevel
-            if (next == current.batteryLevel && charging == current.batteryCharging) current
-            else current.copy(batteryLevel = next, batteryCharging = charging)
+            if (next == current.batteryLevel && charging == current.batteryCharging &&
+                temperature == current.batteryTempC) current
+            else current.copy(batteryLevel = next, batteryCharging = charging, batteryTempC = temperature)
         }
     }
 

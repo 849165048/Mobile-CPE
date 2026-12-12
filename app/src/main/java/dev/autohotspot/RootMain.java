@@ -43,6 +43,7 @@ public final class RootMain {
                                 throw new SecurityException("Background lease install identity mismatch");
                             reply(new JSONObject().put("ok", true).put("protection", backgroundLease.sync(context, protection)));
                             break;
+                        case "thermal": reply(ThermalProbe.read(true)); break;
                         case "start": reply(change(request.getInt("type"), true)); break;
                         case "stop": reply(change(request.getInt("type"), false)); break;
                         case "update": reply(RootUpdateWorker.prepare(context, request.getJSONObject("data"))); break;

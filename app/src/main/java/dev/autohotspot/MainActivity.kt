@@ -27,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 
 class MainActivity : ComponentActivity() {
     private var battery: BatteryMonitor? = null
+    private var thermal: ThermalMonitor? = null
     override fun onResume() {
         super.onResume()
         Preferences.get(this).refresh()
@@ -88,6 +89,7 @@ class MainActivity : ComponentActivity() {
         AppUpdater.initialize(this)
         OriginalLauncher.capture(this, preferences)
         battery = BatteryMonitor(this).also { it.start() }
+        thermal = ThermalMonitor(this)
         if (preferences.read().enabled) startGuardian()
         setContent {
             MaterialTheme(colorScheme = Palette) {
@@ -142,6 +144,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         battery?.close(); battery = null
+        thermal?.close(); thermal = null
         super.onDestroy()
     }
 }

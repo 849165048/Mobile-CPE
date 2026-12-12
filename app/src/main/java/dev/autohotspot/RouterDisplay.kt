@@ -77,6 +77,7 @@ private val DisplayConnected = Color(0xFF64DC94)
                         add(state.dbm?.let { "$it dBm" } ?: "信号 ${state.signal?.let { "$it/4" } ?: "—"}")
                         add(when { !state.running -> "守护已暂停"; !state.root -> "Root 未连接"; else -> "守护运行中" })
                     }.joinToString("  ·  "), fontSize = 12.sp, color = DisplayMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!compact) TemperatureLine(state.batteryTempC, state.cpuTempC)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(state.cellular.aggregation, fontSize = 12.sp, color = DisplayMuted)
                         Text(state.cellular.limit, fontSize = 12.sp, color = DisplayMuted)
@@ -160,6 +161,39 @@ private val DisplayConnected = Color(0xFF64DC94)
         } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             date(Modifier.weight(1f)); time(); BatteryBadge(batteryLevel, charging)
         }
+    }
+}
+
+/**
+ * Temperatures sit on their own line: a CPE that is cooking needs to be visible at
+ * a glance, but the rate figures stay the primary readout, so the tint stays muted
+ * until the reading actually crosses a threshold.
+ */
+@Composable private fun TemperatureLine(battery: Double?, cpu: Double?) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TemperatureValue("电池", battery, 43.0, 48.0)
+        Text("·", fontSize = 12.sp, color = DisplayRule)
+        TemperatureValue("主板", cpu, 60.0, 70.0)
+    }
+}
+
+/** Dash for "no data" is deliberately dimmer than any real reading. */
+private fun temperatureTint(celsius: Double?, warm: Double, hot: Double): Color = when {
+    celsius == null -> Color(0xFF6F868C)
+    celsius >= hot -> Color(0xFFFF7B72)
+    celsius >= warm -> Color(0xFFFFC46B)
+    else -> DisplayMuted
+}
+
+@Composable private fun TemperatureValue(label: String, celsius: Double?, warm: Double, hot: Double) {
+    val reading = celsius?.let { String.format(Locale.ROOT, "%.1f°C", it) } ?: "—"
+    val description = if (celsius != null) "$label ${String.format(Locale.ROOT, "%.1f", celsius)} 摄氏度" else "$label 温度未知"
+    Row(Modifier.semantics { contentDescription = description }, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, fontSize = 12.sp, lineHeight = 16.sp, color = DisplayMuted, maxLines = 1)
+        Text(reading, fontSize = 12.5.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, maxLines = 1,
+            color = temperatureTint(celsius, warm, hot),
+            fontWeight = if (celsius != null && celsius >= hot) FontWeight.SemiBold else FontWeight.Normal)
     }
 }
 
