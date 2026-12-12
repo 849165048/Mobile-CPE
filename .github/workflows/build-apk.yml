@@ -1,0 +1,115 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "构建类型"
+        required: true
+        default: "release"
+        type: choice
+        options:
+          - release
+          - debug
+      run_tests:
+        description: "同时运行单元测试"
+        required: false
+        default: false
+        type: boolean
+
+env:
+  JAVA_DISTRIBUTION: "temurin"
+  JAVA_VERSION: "17"
+
+concurrency:
+  group: build-apk-${{ github.ref_name }}-${{ inputs.build_type }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: ${{ env.JAVA_DISTRIBUTION }}
+          java-version: ${{ env.JAVA_VERSION }}
+          architecture: x64
+          check-latest: false
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+
+      - name: Install Required Android SDK Packages
+        shell: bash
+        run: |
+          set -uo pipefail
+          for pkg in "platform-tools" "platforms;android-37.0" "platforms;android-37" "build-tools;37.0.0" "build-tools;36.0.0"; do
+            echo "==> sdkmanager --install ${pkg}"
+            sdkmanager --install "${pkg}" || echo "WARN: ${pkg} 安装失败，跳过"
+          done
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null
+          set -o pipefail
+          ls "${ANDROID_HOME}/platforms" || true
+          ls "${ANDROID_HOME}/build-tools" || true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+          gradle-version: wrapper
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Unit tests
+        if: ${{ inputs.run_tests }}
+        shell: bash
+        run: ./gradlew --no-daemon --stacktrace :app:testReleaseUnitTest
+
+      - name: Build APK
+        shell: bash
+        env:
+          BUILD_TYPE: ${{ inputs.build_type }}
+        run: |
+          set -euo pipefail
+          if [[ "${BUILD_TYPE}" == "debug" ]]; then
+            ./gradlew --no-daemon --stacktrace :app:assembleDebug
+          else
+            ./gradlew --no-daemon --stacktrace :app:assembleRelease
+          fi
+
+      - name: Collect APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          found=0
+          for apk in $(find app/build/outputs/apk -type f -name "*.apk" | sort); do
+            cp "${apk}" out/
+            found=$((found + 1))
+          done
+          if [[ ${found} -eq 0 ]]; then
+            echo "No APK produced" >&2
+            exit 1
+          fi
+          ls -lh out
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mobile-CPE-${{ github.ref_name }}-${{ inputs.build_type }}-${{ github.run_number }}
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 30
