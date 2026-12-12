@@ -76,7 +76,7 @@ jobs:
       - name: Unit tests
         if: ${{ inputs.run_tests }}
         shell: bash
-        run: ./gradlew --no-daemon --stacktrace :app:testReleaseUnitTest
+        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
 
       - name: Build APK
         shell: bash
