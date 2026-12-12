@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
         val preferences = Preferences.get(this)
         AppUpdater.initialize(this)
         OriginalLauncher.capture(this, preferences)
-        battery = BatteryMonitor(this).also { it.start(); it.probe() }
+        battery = BatteryMonitor(this).also { it.start() }
         if (preferences.read().enabled) startGuardian()
         setContent {
             MaterialTheme(colorScheme = Palette) {

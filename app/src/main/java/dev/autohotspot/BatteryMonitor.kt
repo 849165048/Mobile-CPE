@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
-import android.os.PowerManager
 
 /**
  * Battery level for the panel header. The value comes from the sticky
@@ -54,16 +53,6 @@ internal class BatteryMonitor(context: Context) : AutoCloseable {
             val next = percent ?: current.batteryLevel
             if (next == current.batteryLevel && charging == current.batteryCharging) current
             else current.copy(batteryLevel = next, batteryCharging = charging)
-        }
-    }
-
-    /** Falls back to the power manager when no sticky broadcast was delivered. */
-    fun probe() {
-        if (Router.state.value.batteryLevel != null) return
-        runCatching {
-            val manager = app.getSystemService(PowerManager::class.java)
-            val fraction = manager?.getBatteryCapacity()?.takeIf { it in 0.0..100.0 } ?: return
-            Router.update { it.copy(batteryLevel = fraction.toInt().coerceIn(0, 100)) }
         }
     }
 
