@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 
 class MainActivity : ComponentActivity() {
+    private var battery: BatteryMonitor? = null
     override fun onResume() {
         super.onResume()
         Preferences.get(this).refresh()
@@ -86,6 +87,7 @@ class MainActivity : ComponentActivity() {
         val preferences = Preferences.get(this)
         AppUpdater.initialize(this)
         OriginalLauncher.capture(this, preferences)
+        battery = BatteryMonitor(this).also { it.start(); it.probe() }
         if (preferences.read().enabled) startGuardian()
         setContent {
             MaterialTheme(colorScheme = Palette) {
@@ -136,5 +138,10 @@ class MainActivity : ComponentActivity() {
                 UpdateHost(this@MainActivity)
             }
         }
+    }
+
+    override fun onDestroy() {
+        battery?.close(); battery = null
+        super.onDestroy()
     }
 }

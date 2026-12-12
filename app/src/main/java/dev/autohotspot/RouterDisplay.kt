@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -58,7 +59,7 @@ private val DisplayConnected = Color(0xFF64DC94)
             }.ifEmpty { "共享未开启" } else if (!options.enabled) "守护已暂停" else "正在连接"
             Column(Modifier.fillMaxSize().offset { burnInOffset }) {
                 Column(Modifier.padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DisplayClock()
+                    DisplayClock(state.batteryLevel, state.batteryCharging)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(state.operator, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         Text(state.generation, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -128,7 +129,7 @@ private val DisplayConnected = Color(0xFF64DC94)
         }
     }
 }
-@Composable private fun DisplayClock() {
+@Composable private fun DisplayClock(batteryLevel: Int?, charging: Boolean) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val now by produceState(System.currentTimeMillis(), lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -152,10 +153,60 @@ private val DisplayConnected = Color(0xFF64DC94)
                 fontWeight = FontWeight.Medium, maxLines = 1)
         }
         if (stacked) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            date(Modifier.fillMaxWidth()); time()
+            date(Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                time(); BatteryBadge(batteryLevel, charging)
+            }
         } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            date(Modifier.weight(1f)); time()
+            date(Modifier.weight(1f)); time(); BatteryBadge(batteryLevel, charging)
         }
+    }
+}
+
+/** Amber/red below 20%/10% so a phone serving as a CPE does not die unnoticed. */
+private fun batteryTint(level: Int?, charging: Boolean): Color = when {
+    charging -> DisplayConnected
+    level == null -> DisplayMuted
+    level <= 10 -> Color(0xFFFF7B72)
+    level <= 20 -> Color(0xFFFFC46B)
+    else -> Color.White
+}
+
+@Composable private fun BatteryBadge(level: Int?, charging: Boolean) {
+    val tint = batteryTint(level, charging)
+    val reading = level?.let { "$it%" } ?: "—"
+    val description = buildString {
+        append(if (level != null) "电量 $level%" else "电量未知")
+        if (charging) append("，充电中")
+    }
+    Row(Modifier.semantics { contentDescription = description }, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Canvas(Modifier.size(30.dp, 15.dp)) {
+            val capWidth = 2.5.dp.toPx()
+            val body = Size(size.width - capWidth - 2.dp.toPx(), size.height)
+            val stroke = 1.5.dp.toPx()
+            val corner = 3.dp.toPx()
+            drawRoundRect(tint, Offset.Zero, body, CornerRadius(corner), style = Stroke(stroke))
+            drawRoundRect(tint, Offset(body.width + 2.dp.toPx(), size.height * 0.3f),
+                Size(capWidth, size.height * 0.4f), CornerRadius(1.dp.toPx()))
+            if (level != null && level > 0) {
+                val inset = stroke * 2f
+                val inner = Size((body.width - inset * 2) * (level / 100f), body.height - inset * 2)
+                if (inner.width > 0f) drawRoundRect(tint, Offset(inset, inset), inner, CornerRadius(1.5.dp.toPx()))
+            }
+            if (charging) {
+                // Bolt is punched out of the fill so it stays legible at panel distance.
+                val bolt = Path().apply {
+                    moveTo(size.width * 0.42f, size.height * 0.12f); lineTo(size.width * 0.22f, size.height * 0.55f)
+                    lineTo(size.width * 0.38f, size.height * 0.55f); lineTo(size.width * 0.31f, size.height * 0.88f)
+                    lineTo(size.width * 0.54f, size.height * 0.44f); lineTo(size.width * 0.38f, size.height * 0.44f)
+                    close()
+                }
+                drawPath(bolt, DisplayBackground)
+            }
+        }
+        Text(reading, fontSize = 16.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium,
+            color = tint, maxLines = 1)
     }
 }
 @Composable private fun OriginalHomeGesture(openOriginal: () -> Unit) {
