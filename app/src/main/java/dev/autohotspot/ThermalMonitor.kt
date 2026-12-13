@@ -3,6 +3,7 @@ package dev.autohotspot
 import android.content.Context
 import kotlinx.coroutines.*
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 /**
  * SoC temperature for the panel. Tries the cheap in-process sysfs read first and
@@ -39,9 +40,58 @@ internal class ThermalMonitor(context: Context) : AutoCloseable {
 
     private suspend fun readOnce(): Reading {
         probe(runCatching { ThermalProbe.read(false) }.getOrNull())?.let { return it }
+        shellReading()?.let { return it }
         val client = root ?: runCatching { RootClient(app) }.getOrNull()?.also { root = it }
             ?: return Reading(null, "unavailable", "Root 通道不可用")
         return probe(client.request("thermal")) ?: Reading(null, "unavailable", "Root 回包无温度字段")
+    }
+
+    private var shellTriedAt = 0L
+
+    /**
+     * Plain `su -c` read of the thermal zones. It skips the whole helper bootstrap, so it
+     * still answers on ROMs where the app_process session cannot start, and it costs one
+     * short-lived process at most every half minute.
+     */
+    private suspend fun shellReading(): Reading? {
+        val now = System.currentTimeMillis()
+        if (now - shellTriedAt < 30_000L) return null
+        shellTriedAt = now
+        return withContext(Dispatchers.IO) {
+            val script = "for z in /sys/class/thermal/thermal_zone*; do " +
+                "echo \"Z ${'$'}{z##*/} ${'$'}(cat ${'$'}z/type 2>/dev/null) ${'$'}(cat ${'$'}z/temp 2>/dev/null)\"; done"
+            val output = runCatching {
+                val process = ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
+                val text = try { process.inputStream.bufferedReader().readText() } finally {
+                    process.waitFor(3, TimeUnit.SECONDS)
+                    process.destroy()
+                }
+                text
+            }.getOrNull() ?: return@withContext null
+            pickShellZone(output)
+        }
+    }
+
+    private fun pickShellZone(output: String): Reading? {
+        var best: Reading? = null
+        for (line in output.lineSequence()) {
+            if (!line.startsWith("Z ")) continue
+            val parts = line.trim().split(" ")
+            if (parts.size < 4) continue
+            val temp = parts.last().toDoubleOrNull() ?: continue
+            var celsius = temp
+            if (celsius > 1000) celsius /= 1000.0 else if (celsius > 150) celsius /= 10.0
+            if (!celsius.isFinite() || celsius <= 0.0 || celsius > 150.0) continue
+            val name = (parts.getOrNull(2) ?: parts[1]).lowercase()
+            if (listOf("battery", "charger", "usb", "gpu", "skin", "flash", "wifi", "cam", "disp", "vbat")
+                    .any { name.contains(it) }) continue
+            val preferred = listOf("cpu", "soc", "tsens", "ap-therm", "cluster", "big", "little", "mtktscpu")
+                .any { name.contains(it) }
+            val candidate = Reading(celsius, "su:" + parts.getOrNull(2).orEmpty())
+            if (preferred) return candidate
+            if (best == null || celsius > best!!.celsius) best = candidate
+        }
+        return best
     }
 
     private fun probe(reply: JSONObject?): Reading? {

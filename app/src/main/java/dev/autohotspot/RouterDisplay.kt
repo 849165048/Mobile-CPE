@@ -256,10 +256,15 @@ private val DisplayConnected = Color(0xFF64DC94)
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             GridMetric("运存", memory?.toString(), "%", loadTint(memory?.toDouble(), 85.0, 95.0),
                 memory?.let { "运存占用 $it%" } ?: "运存未知", modifier = Modifier.weight(1f))
-            GridMetric("CPU 温度", state.cpuTempC?.let { String.format(Locale.ROOT, "%.1f", it) }, "°C",
-                temperatureTint(state.cpuTempC, 60.0, 70.0),
-                state.cpuTempC?.let { "CPU 温度 $it 摄氏度" } ?: "CPU 温度未知",
-                bold = state.cpuTempC != null && state.cpuTempC!! >= 70.0, modifier = Modifier.weight(1f))
+            val cpuTemp = state.cpuTempC
+            GridMetric("CPU 温度", cpuTemp?.let { String.format(Locale.ROOT, "%.1f", it) },
+                if (cpuTemp == null) "" else "°C",
+                temperatureTint(cpuTemp, 60.0, 70.0),
+                cpuTemp?.let { "CPU 温度 $it 摄氏度" } ?: "CPU 温度未知",
+                bold = cpuTemp != null && cpuTemp >= 70.0, modifier = Modifier.weight(1f),
+                // Say why the cell is empty instead of a bare dash: the usual cause is the
+                // thermal nodes being root-only.
+                placeholder = if (cpuTemp == null && state.cpuTempReason?.contains("Root", true) == true) "需Root" else "—")
         }
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             GridMetric("电压", state.batteryVoltageV?.let { String.format(Locale.ROOT, "%.2f", it) }, "V", DisplayMuted,
@@ -289,12 +294,12 @@ private val DisplayConnected = Color(0xFF64DC94)
  */
 @Composable private fun GridMetric(label: String, value: String?, unit: String, tint: Color,
                                    description: String?, bold: Boolean = false,
-                                   modifier: Modifier = Modifier) {
-    Row(modifier.semantics { contentDescription = description ?: "$label ${value ?: "—"}" },
+                                   modifier: Modifier = Modifier, placeholder: String = "—") {
+    Row(modifier.semantics { contentDescription = description ?: "$label ${value ?: placeholder}" },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, fontSize = 13.sp, lineHeight = 18.sp, color = DisplayMuted, maxLines = 1,
             modifier = Modifier.weight(1f))
-        Text(value ?: "—", fontSize = 14.5.sp, lineHeight = 18.sp, fontFamily = FontFamily.Monospace, maxLines = 1,
+        Text(value ?: placeholder, fontSize = 14.5.sp, lineHeight = 18.sp, fontFamily = FontFamily.Monospace, maxLines = 1,
             color = if (value == null) Color(0xFF6F868C) else tint,
             fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
         Text(unit, fontSize = 10.5.sp, lineHeight = 18.sp, fontFamily = FontFamily.Monospace, maxLines = 1,
