@@ -54,8 +54,11 @@ internal class BatteryMonitor(context: Context) : AutoCloseable {
             // battery broadcast, so a power plug event must keep the last reading.
             val tenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
             val temperature = if (tenths != Int.MIN_VALUE && tenths > 0) tenths / 10.0 else current.batteryTempC
+            // EXTRA_VOLTAGE is millivolts and rides on the same sticky broadcast.
+            val millivolts = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
+            val voltage = if (millivolts > 0) millivolts / 1000.0 else current.batteryVoltageV
             val next = percent ?: current.batteryLevel
-            if (next == current.batteryLevel && charging == current.batteryCharging &&
+            if (next == current.batteryLevel && charging == current.batteryCharging && voltage == current.batteryVoltageV &&
                 temperature == current.batteryTempC) current
             else current.copy(batteryLevel = next, batteryCharging = charging, batteryTempC = temperature)
         }

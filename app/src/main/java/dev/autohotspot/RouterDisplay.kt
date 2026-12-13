@@ -75,7 +75,10 @@ private val DisplayConnected = Color(0xFF64DC94)
                         add(state.dbm?.let { "$it dBm" } ?: "信号 ${state.signal?.let { "$it/4" } ?: "—"}")
                         add(when { !state.running -> "守护已暂停"; !state.root -> "Root 未连接"; else -> "守护运行中" })
                     }.joinToString("  ·  "), fontSize = 12.sp, color = DisplayMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (!compact) TemperatureLine(state.batteryTempC, state.cpuTempC)
+                    if (!compact) ResourceLine(state.cpuUsagePercent, state.cpuFreqMhz, state.memUsedMb,
+                        state.memTotalMb, state.cpuTempC)
+                    if (!compact) PowerLine(state.batteryVoltageV, state.batteryCurrentMa, state.batteryPowerW,
+                        state.batteryTempC, state.batteryCharging)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(state.cellular.aggregation, fontSize = 12.sp, color = DisplayMuted)
                         Text(state.cellular.limit, fontSize = 12.sp, color = DisplayMuted)
@@ -163,15 +166,70 @@ private val DisplayConnected = Color(0xFF64DC94)
 }
 
 /**
- * Temperatures sit on their own line: a CPE that is cooking needs to be visible at
- * a glance, but the rate figures stay the primary readout, so the tint stays muted
- * until the reading actually crosses a threshold.
+ * Two telemetry lines sit under the status row: what the SoC is doing, then what the
+ * battery is doing. Labels are shortened to the unit's own meaning ("CPU 23%" against
+ * "CPU 45.2°C") so four figures still fit one line on a landscape panel, and each value
+ * keeps a dim placeholder instead of 0 when the ROM does not expose it.
  */
-@Composable private fun TemperatureLine(battery: Double?, cpu: Double?) {
+@Composable private fun ResourceLine(usage: Int?, freqMhz: Int?, usedMb: Int?, totalMb: Int?, cpuTemp: Double?) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TemperatureValue("电池", battery, 43.0, 48.0)
-        Text("·", fontSize = 12.sp, color = DisplayRule)
-        TemperatureValue("主板", cpu, 60.0, 70.0)
+        Metric("CPU", usage?.let { "$it%" } ?: "—", loadTint(usage?.toDouble(), 80.0, 95.0),
+            description = usage?.let { "CPU 使用率 $it%" } ?: "CPU 使用率未知")
+        Dot()
+        Metric("频率", freqMhz?.let { if (it >= 1000) String.format(Locale.ROOT, "%.2f GHz", it / 1000.0) else "$it MHz" } ?: "—",
+            description = freqMhz?.let { "CPU 频率 $it 兆赫" } ?: "CPU 频率未知")
+        Dot()
+        val memory = if (usedMb != null && totalMb != null && totalMb > 0) usedMb * 100 / totalMb else null
+        Metric("运存", memory?.let { "$it%" } ?: "—", loadTint(memory?.toDouble(), 85.0, 95.0),
+            sub = if (usedMb != null && totalMb != null) String.format(Locale.ROOT, "%.1f/%.1fG", usedMb / 1024.0, totalMb / 1024.0) else null,
+            description = memory?.let { "运存占用 $it%" } ?: "运存未知")
+        Dot()
+        Metric("CPU", cpuTemp?.let { String.format(Locale.ROOT, "%.1f°C", it) } ?: "—",
+            temperatureTint(cpuTemp, 60.0, 70.0), bold = cpuTemp != null && cpuTemp >= 70.0,
+            description = cpuTemp?.let { "CPU 温度 $it 摄氏度" } ?: "CPU 温度未知")
+    }
+}
+
+@Composable private fun PowerLine(voltage: Double?, current: Int?, power: Double?, batteryTemp: Double?, charging: Boolean) {
+    val positive = (current ?: 0) > 0
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Metric("电压", voltage?.let { String.format(Locale.ROOT, "%.2f V", it) } ?: "—",
+            description = voltage?.let { "电池电压 ${String.format(Locale.ROOT, "%.2f", it)} 伏" } ?: "电压未知")
+        Dot()
+        Metric("电流", current?.let { String.format(Locale.ROOT, "%+d mA", it) } ?: "—",
+            if (positive) DisplayConnected else DisplayMuted,
+            description = current?.let { if (it > 0) "充电电流 $it 毫安" else "放电电流 ${-it} 毫安" } ?: "电流未知")
+        Dot()
+        Metric("功率", power?.let { String.format(Locale.ROOT, "%.2f W", it) } ?: "—",
+            if (positive) DisplayConnected else DisplayMuted,
+            description = power?.let { "功率 ${String.format(Locale.ROOT, "%.2f", it)} 瓦" } ?: "功率未知")
+        Dot()
+        Metric("电池", batteryTemp?.let { String.format(Locale.ROOT, "%.1f°C", it) } ?: "—",
+            if (charging) DisplayConnected else temperatureTint(batteryTemp, 43.0, 48.0),
+            bold = charging || (batteryTemp != null && batteryTemp >= 48.0),
+            description = batteryTemp?.let { "电池温度 $it 摄氏度" } ?: "电池温度未知")
+    }
+}
+
+@Composable private fun Dot() = Text("·", fontSize = 12.sp, color = DisplayRule)
+
+/** Amber near the ceiling, red at it: the panel should shout before the phone throttles. */
+private fun loadTint(value: Double?, warm: Double, hot: Double): Color = when {
+    value == null -> Color(0xFF6F868C)
+    value >= hot -> Color(0xFFFF7B72)
+    value >= warm -> Color(0xFFFFC46B)
+    else -> DisplayMuted
+}
+
+@Composable private fun Metric(label: String, value: String, tint: Color = DisplayMuted,
+                              sub: String? = null, bold: Boolean = false, description: String? = null) {
+    Row(Modifier.semantics { contentDescription = description ?: "$label $value" },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, fontSize = 12.sp, lineHeight = 16.sp, color = DisplayMuted, maxLines = 1)
+        Text(value, fontSize = 12.5.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, maxLines = 1,
+            color = tint, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
+        if (sub != null) Text(sub, fontSize = 11.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace,
+            maxLines = 1, color = Color(0xFF6F868C))
     }
 }
 
@@ -181,18 +239,6 @@ private fun temperatureTint(celsius: Double?, warm: Double, hot: Double): Color 
     celsius >= hot -> Color(0xFFFF7B72)
     celsius >= warm -> Color(0xFFFFC46B)
     else -> DisplayMuted
-}
-
-@Composable private fun TemperatureValue(label: String, celsius: Double?, warm: Double, hot: Double) {
-    val reading = celsius?.let { String.format(Locale.ROOT, "%.1f°C", it) } ?: "—"
-    val description = if (celsius != null) "$label ${String.format(Locale.ROOT, "%.1f", celsius)} 摄氏度" else "$label 温度未知"
-    Row(Modifier.semantics { contentDescription = description }, verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, fontSize = 12.sp, lineHeight = 16.sp, color = DisplayMuted, maxLines = 1)
-        Text(reading, fontSize = 12.5.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, maxLines = 1,
-            color = temperatureTint(celsius, warm, hot),
-            fontWeight = if (celsius != null && celsius >= hot) FontWeight.SemiBold else FontWeight.Normal)
-    }
 }
 
 /** Amber/red below 20%/10% so a phone serving as a CPE does not die unnoticed. */

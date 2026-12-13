@@ -98,6 +98,8 @@ internal class SettingsActions(
                         Text(if (state.root) "ROOT 已连接" else "ROOT 待授权 / 不可用", fontWeight = FontWeight.Bold, color = if (state.root) Teal else Orange)
                         Text(state.status, fontSize = 13.sp, color = Muted)
                         Text("温度：电池 ${state.batteryTempC?.let { String.format(Locale.ROOT, "%.1f°C", it) } ?: "—"} · CPU ${state.cpuTempC?.let { String.format(Locale.ROOT, "%.1f°C", it) } ?: "—"}", fontSize = 12.sp, color = Muted)
+                        Text("电源：${state.batteryVoltageV?.let { String.format(Locale.ROOT, "%.2f V", it) } ?: "—"} · ${state.batteryCurrentMa?.let { String.format(Locale.ROOT, "%+d mA", it) } ?: "—"} · ${state.batteryPowerW?.let { String.format(Locale.ROOT, "%.2f W", it) } ?: "—"}", fontSize = 12.sp, color = Muted)
+                        Text("负载：CPU ${state.cpuUsagePercent?.let { "$it%" } ?: "—"} · ${state.cpuFreqMhz?.let { "$it MHz" } ?: "—"} · 运存 ${state.memUsedMb?.let { used -> state.memTotalMb?.let { total -> "$used/$total MB" } } ?: "—"}", fontSize = 12.sp, color = Muted)
                         Text("CPU 温度来源：${state.cpuTempSource ?: "—"}${state.cpuTempReason?.let { "（$it）" } ?: ""}", fontSize = 12.sp, color = Muted)
                         TextButton(onClick = { showLogs = !showLogs }) { Text(if (showLogs) "收起诊断" else "查看诊断") }
                         if (showLogs) {
