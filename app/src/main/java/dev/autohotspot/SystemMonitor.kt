@@ -206,7 +206,7 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
 
     /** Charging as the system defines it: plugged and moving charge, not a current sign. */
     private fun chargingNow(): Boolean {
-        val byManager = runCatching { battery?.isCharging }.getOrDefault(false)
+        val byManager = runCatching { battery?.isCharging == true }.getOrDefault(false)
         return byManager || Router.state.value.batteryCharging
     }
 
