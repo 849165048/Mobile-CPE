@@ -49,7 +49,7 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
         val freq = cpuFreqMhz()
         val memory = memory()
         val power = power(state.batteryVoltageV)
-        val estimate = estimate(state.batteryLevel, power.charging)
+        val estimate = estimate(state.batteryLevel, power.charging, power.milliamp)
         val volts = state.batteryVoltageV ?: power.volts
         val current = power.milliamp
         val watts = if (current != null && volts != null && volts > 0)
@@ -212,21 +212,49 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
     }
 
     /**
-     * Extrapolates the remaining time from how fast the level actually moves, which needs no
-     * battery capacity figure and works the same while charging. Returns null until the
-     * window holds at least five minutes and a full percent of drift, so the panel shows
-     * "统计中…" rather than a made-up number.
+     * Remaining time. The charge counter moves continuously, so it answers on the very first
+     * poll even at a near-idle 87 mA; the level-drift window is only the fallback for phones
+     * that hide the counter, and it now needs two minutes and one percent instead of half an
+     * hour. Returns null rather than a guess when neither source can say anything.
      */
-    private fun estimate(level: Int?, charging: Boolean): Pair<Long, Boolean>? {
-        if (level == null) return null
+    private fun estimate(level: Int?, charging: Boolean, milliamp: Int?): Pair<Long, Boolean>? {
         val now = System.currentTimeMillis()
+        counterEstimate(level, charging, milliamp, now)?.let { return it }
+        return driftEstimate(level, charging, now)
+    }
+
+    private fun counterEstimate(level: Int?, charging: Boolean, milliamp: Int?, now: Long): Pair<Long, Boolean>? {
+        val micro = runCatching { battery?.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) }.getOrNull()
+        if (micro == null || micro <= 0L) return null
+        val milli = Math.abs(milliamp ?: return null)
+        if (milli < 1) return null
+        val hours = if (charging) {
+            if (level == null || level <= 0) return null
+            // Capacity is not published either, so infer it from the counter and the level.
+            val full = micro.toDouble() * 100.0 / level
+            (full - micro) / (milli * 1000.0)
+        } else {
+            micro.toDouble() / (milli * 1000.0)
+        }
+        if (!hours.isFinite() || hours <= 0.0 || hours > 40.0) return null
+        if (hours < 0.0167) return null // under a minute left: the dash is honest
+        return (now + (hours * 3_600_000.0).toLong()) to charging
+    }
+
+    /**
+     * Fallback: extrapolate from how fast the level actually moves. Integer percent is the
+     * only resolution available here, so the window is two minutes and one percent — short
+     * enough to answer while the phone is idle, tight enough not to swing wildly.
+     */
+    private fun driftEstimate(level: Int?, charging: Boolean, now: Long): Pair<Long, Boolean>? {
+        if (level == null) return null
         if (samples.isEmpty() || now - samples.last().first >= 60_000L) samples.addLast(now to level)
         while (samples.size > 2 && now - samples.first().first > 30 * 60_000L) samples.removeFirst()
         val first = samples.first()
         val last = samples.last()
         val span = (last.first - first.first) / 1000.0
         val delta = (last.second - first.second).toDouble()
-        if (span < 300.0 || Math.abs(delta) < 1.0) return null
+        if (span < 120.0 || Math.abs(delta) < 1.0) return null
         val observed = delta / span
         ratePercentPerSecond = if (ratePercentPerSecond == 0.0) observed else ratePercentPerSecond * 0.6 + observed * 0.4
         val rate = ratePercentPerSecond

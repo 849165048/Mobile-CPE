@@ -95,7 +95,10 @@ private val DisplayConnected = Color(0xFF64DC94)
                     if (!compact && landscape) PowerLine(state.batteryVoltageV, state.batteryCurrentMa, state.batteryPowerW,
                         state.batteryTempC, state.batteryCharging)
                     if (!compact && !landscape) TelemetryGrid(state)
-                    if (!compact) EstimateLine(state.estimateTargetMillis, state.estimateCharging)
+                    // The label follows the live plug/current state, not the estimate, so a charging
+                    // phone never reads "预计续航" while the number is still pending.
+                    if (!compact) EstimateLine(state.estimateTargetMillis,
+                        state.batteryCharging || state.estimateCharging || (state.batteryCurrentMa ?: 0) > 0)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(state.cellular.aggregation, fontSize = 12.sp, color = DisplayMuted)
                         Text(state.cellular.limit, fontSize = 12.sp, color = DisplayMuted)

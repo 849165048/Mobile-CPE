@@ -27,7 +27,11 @@ internal class ThermalMonitor(context: Context) : AutoCloseable {
     init {
         scope.launch {
             while (isActive) {
-                val reading = try { readOnce() }
+                val reading = try {
+                    // A root prompt nobody answers must not stall the panel forever.
+                    withTimeoutOrNull(8_000L) { readOnce() }
+                        ?: Reading(null, "unavailable", "温度读取超时，请在 root 管理器中给 MCPE 授权")
+                }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (error: Exception) { Reading(null, "unavailable", error.message) }
                 publish(reading)
@@ -62,11 +66,13 @@ internal class ThermalMonitor(context: Context) : AutoCloseable {
                 "echo \"Z ${'$'}{z##*/} ${'$'}(cat ${'$'}z/type 2>/dev/null) ${'$'}(cat ${'$'}z/temp 2>/dev/null)\"; done"
             val output = runCatching {
                 val process = ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
-                val text = try { process.inputStream.bufferedReader().readText() } finally {
-                    process.waitFor(3, TimeUnit.SECONDS)
-                    process.destroy()
+                // Wait first: an unauthorised su sits on its grant prompt and never closes
+                // stdout, so reading the stream up front would hang the whole monitor.
+                if (!process.waitFor(3, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                    return@runCatching null
                 }
-                text
+                process.inputStream.bufferedReader().use { it.readText() }
             }.getOrNull() ?: return@withContext null
             pickShellZone(output)
         }
