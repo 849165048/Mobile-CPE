@@ -89,9 +89,10 @@ internal class ThermalMonitor(context: Context) : AutoCloseable {
             if (celsius > 1000) celsius /= 1000.0 else if (celsius > 150) celsius /= 10.0
             if (!celsius.isFinite() || celsius <= 0.0 || celsius > 150.0) continue
             val name = (parts.getOrNull(2) ?: parts[1]).lowercase()
-            if (listOf("battery", "charger", "usb", "gpu", "skin", "flash", "wifi", "cam", "disp", "vbat")
+            if (listOf("battery", "charger", "usb", "gpu", "skin", "flash", "wifi", "cam", "disp", "vbat",
+                    "trip", "crit", "thresh", "limit", "shutdown")
                     .any { name.contains(it) }) continue
-            val preferred = listOf("cpu", "soc", "tsens", "ap-therm", "cluster", "big", "little", "mtktscpu")
+            val preferred = listOf("usr", "cpu", "soc", "tsens", "ap-therm", "cluster", "big", "little", "mtktscpu")
                 .any { name.contains(it) }
             val candidate = Reading(celsius, "su:" + parts.getOrNull(2).orEmpty(), null)
             if (preferred) return candidate

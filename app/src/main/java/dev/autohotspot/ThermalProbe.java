@@ -28,8 +28,11 @@ public final class ThermalProbe {
 
     private static final String THERMAL = "/sys/class/thermal";
     private static final String HWMON = "/sys/class/hwmon";
-    private static final String[] PREFERRED = { "cpu", "soc", "tsens", "ap-therm", "ap_therm", "cluster", "big", "little", "mtktscpu", "silver", "gold" };
-    private static final String[] REJECTED = { "battery", "charger", "usb", "gpu", "skin", "back", "front", "flash", "pa-", "wifi", "cam", "disp", "quiet", "bcl", "vbat" };
+    private static final String[] PREFERRED = { "usr", "cpu", "soc", "tsens", "ap-therm", "ap_therm", "cluster", "big", "little", "mtktscpu", "silver", "gold" };
+    // Threshold zones ("cpu-hw-trip-1" and friends) publish a fixed 95/105 floor, not a
+    // reading; they were being picked as the SoC temperature on Xiaomi ROMs.
+    private static final String[] REJECTED = { "battery", "charger", "usb", "gpu", "skin", "back", "front", "flash", "pa-", "wifi", "cam", "disp", "quiet", "bcl", "vbat",
+            "trip", "crit", "thresh", "limit", "warn", "shutdown", "alert", "cool" };
     private static final Pattern VALUE = Pattern.compile("mValue=(-?[0-9]+(?:\\.[0-9]+)?)");
     private static final Pattern NAME = Pattern.compile("mName=([A-Za-z0-9_.\\-]+)");
     private static final Pattern TYPE = Pattern.compile("mType=([A-Za-z0-9_.\\-]+)");

@@ -52,8 +52,9 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
         val estimate = estimate(state.batteryLevel, power.charging, power.milliamp)
         val volts = state.batteryVoltageV ?: power.volts
         val current = power.milliamp
+        // Wattage is a magnitude: the direction is already told by the current sign and colour.
         val watts = if (current != null && volts != null && volts > 0)
-            Math.round(volts * current / 1000.0 * 100.0) / 100.0 else null
+            Math.round(volts * Math.abs(current) / 1000.0 * 100.0) / 100.0 else null
         if (usage == state.cpuUsagePercent && freq == state.cpuFreqMhz && memory?.first == state.memUsedMb &&
             memory?.second == state.memTotalMb && current == state.batteryCurrentMa && watts == state.batteryPowerW &&
             volts == state.batteryVoltageV && estimate?.first == state.estimateTargetMillis &&
@@ -177,6 +178,9 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
      * an unsupported device does not spawn a process every two seconds.
      */
     private suspend fun power(knownVolts: Double?): Power {
+        // Direction comes from the framework, not from the sign of current_now: several
+        // vendor kernels report the draw as a positive magnitude while unplugged.
+        val charging = chargingNow()
         var milliamp = currentMilliAmp()
         var volts = knownVolts
         val now = System.currentTimeMillis()
@@ -196,8 +200,14 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
             if (milliamp == null) milliamp = fallbackMilliamp
             if (volts == null) volts = fallbackVolts
         }
-        val charging = (milliamp ?: 0) > 0
+        if (milliamp != null) milliamp = if (charging) Math.abs(milliamp) else -Math.abs(milliamp)
         return Power(volts, milliamp, charging)
+    }
+
+    /** Charging as the system defines it: plugged and moving charge, not a current sign. */
+    private fun chargingNow(): Boolean {
+        val byManager = runCatching { battery?.isCharging }.getOrDefault(false)
+        return byManager || Router.state.value.batteryCharging
     }
 
     /**
