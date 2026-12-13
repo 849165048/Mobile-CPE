@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 
 internal class SettingsActions(
     val change: ((Options) -> Options) -> Boolean,
@@ -96,6 +97,8 @@ internal class SettingsActions(
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(if (state.root) "ROOT 已连接" else "ROOT 待授权 / 不可用", fontWeight = FontWeight.Bold, color = if (state.root) Teal else Orange)
                         Text(state.status, fontSize = 13.sp, color = Muted)
+                        Text("温度：电池 ${state.batteryTempC?.let { String.format(Locale.ROOT, "%.1f°C", it) } ?: "—"} · CPU ${state.cpuTempC?.let { String.format(Locale.ROOT, "%.1f°C", it) } ?: "—"}", fontSize = 12.sp, color = Muted)
+                        Text("CPU 温度来源：${state.cpuTempSource ?: "—"}${state.cpuTempReason?.let { "（$it）" } ?: ""}", fontSize = 12.sp, color = Muted)
                         TextButton(onClick = { showLogs = !showLogs }) { Text(if (showLogs) "收起诊断" else "查看诊断") }
                         if (showLogs) {
                             OutlinedButton(onClick = actions.copyDiagnostics) { Text("复制诊断报告") }
