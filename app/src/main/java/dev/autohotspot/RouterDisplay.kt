@@ -245,45 +245,53 @@ private val DisplayConnected = Color(0xFF64DC94)
     val totalMb = state.memTotalMb
     val memory = if (usedMb != null && totalMb != null && totalMb > 0) usedMb * 100 / totalMb else null
     val positive = (state.batteryCurrentMa ?: 0) > 0
+    val half = Modifier.weight(1f)
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             GridMetric("CPU", state.cpuUsagePercent?.toString(), "%", loadTint(state.cpuUsagePercent?.toDouble(), 80.0, 95.0),
-                state.cpuUsagePercent?.let { "CPU 使用率 $it%" } ?: "CPU 使用率未知")
+                state.cpuUsagePercent?.let { "CPU 使用率 $it%" } ?: "CPU 使用率未知", modifier = half)
             GridMetric("频率", state.cpuFreqMhz?.let { if (it >= 1000) String.format(Locale.ROOT, "%.2f", it / 1000.0) else "$it" },
                 if (state.cpuFreqMhz != null && state.cpuFreqMhz >= 1000) "GHz" else "MHz", DisplayMuted,
-                state.cpuFreqMhz?.let { "CPU 频率 $it 兆赫" } ?: "CPU 频率未知")
+                state.cpuFreqMhz?.let { "CPU 频率 $it 兆赫" } ?: "CPU 频率未知", modifier = half)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             GridMetric("运存", memory?.toString(), "%", loadTint(memory?.toDouble(), 85.0, 95.0),
-                memory?.let { "运存占用 $it%" } ?: "运存未知")
+                memory?.let { "运存占用 $it%" } ?: "运存未知", modifier = half)
             GridMetric("CPU 温度", state.cpuTempC?.let { String.format(Locale.ROOT, "%.1f", it) }, "°C",
                 temperatureTint(state.cpuTempC, 60.0, 70.0),
                 state.cpuTempC?.let { "CPU 温度 $it 摄氏度" } ?: "CPU 温度未知",
-                bold = state.cpuTempC != null && state.cpuTempC!! >= 70.0)
+                bold = state.cpuTempC != null && state.cpuTempC!! >= 70.0, modifier = half)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             GridMetric("电压", state.batteryVoltageV?.let { String.format(Locale.ROOT, "%.2f", it) }, "V", DisplayMuted,
-                state.batteryVoltageV?.let { "电池电压 ${String.format(Locale.ROOT, "%.2f", it)} 伏" } ?: "电压未知")
+                state.batteryVoltageV?.let { "电池电压 ${String.format(Locale.ROOT, "%.2f", it)} 伏" } ?: "电压未知", modifier = half)
             GridMetric("电流", state.batteryCurrentMa?.let { String.format(Locale.ROOT, "%+d", it) }, "mA",
                 if (positive) DisplayConnected else DisplayMuted,
-                state.batteryCurrentMa?.let { if (it > 0) "充电电流 $it 毫安" else "放电电流 ${-it} 毫安" } ?: "电流未知")
+                state.batteryCurrentMa?.let { if (it > 0) "充电电流 $it 毫安" else "放电电流 ${-it} 毫安" } ?: "电流未知",
+                modifier = half)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             GridMetric("功率", state.batteryPowerW?.let { String.format(Locale.ROOT, "%.2f", it) }, "W",
                 if (positive) DisplayConnected else DisplayMuted,
-                state.batteryPowerW?.let { "功率 ${String.format(Locale.ROOT, "%.2f", it)} 瓦" } ?: "功率未知")
+                state.batteryPowerW?.let { "功率 ${String.format(Locale.ROOT, "%.2f", it)} 瓦" } ?: "功率未知", modifier = half)
             GridMetric("电池温度", state.batteryTempC?.let { String.format(Locale.ROOT, "%.1f", it) }, "°C",
                 if (state.batteryCharging) DisplayConnected else temperatureTint(state.batteryTempC, 43.0, 48.0),
                 state.batteryTempC?.let { "电池温度 $it 摄氏度" } ?: "电池温度未知",
-                bold = state.batteryCharging || (state.batteryTempC != null && state.batteryTempC!! >= 48.0))
+                bold = state.batteryCharging || (state.batteryTempC != null && state.batteryTempC!! >= 48.0), modifier = half)
         }
     }
 }
 
-/** One grid cell: label at the left edge, value + unit hugging the right edge of its half. */
+/**
+ * One grid cell: label at the left edge, value + unit hugging the right edge of its half.
+ *
+ * The caller must hand over a weighted modifier — without it the label's own `weight(1f)`
+ * eats the whole row and the second column lands outside the panel.
+ */
 @Composable private fun GridMetric(label: String, value: String?, unit: String, tint: Color,
-                                   description: String?, bold: Boolean = false) {
-    Row(Modifier.semantics { contentDescription = description ?: "$label ${value ?: "—"}" },
+                                   description: String?, bold: Boolean = false,
+                                   modifier: Modifier = Modifier) {
+    Row(modifier.semantics { contentDescription = description ?: "$label ${value ?: "—"}" },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, fontSize = 13.sp, lineHeight = 18.sp, color = DisplayMuted, maxLines = 1,
             modifier = Modifier.weight(1f))
@@ -454,24 +462,15 @@ private fun speed(value: Double?): Pair<String, String> =
         val numberSize = minOf(124f, maxWidth.value / (maxOf(rate.first.length, 6) * .62f * scale), maxHeight.value * .5f / scale).coerceAtLeast(6f)
         val labelSize = minOf(20f, maxHeight.value * .18f / scale).coerceAtLeast(6f)
         val gap = minOf(12f, maxHeight.value * .08f).dp
-        // Level meter: idle sits at a stub the same width as the design, and load grows it to
-        // full width once the link is around 100 Mbit/s.
-        val level = ((value ?: 0.0) / 12_500_000.0).coerceIn(0.0, 1.0).toFloat()
-        val barFraction = 0.22f + 0.78f * level
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(label, color = DisplayMuted, fontSize = labelSize.sp, lineHeight = (labelSize * 1.15f).sp, modifier = Modifier.weight(1f))
                 Text(rate.second, color = Color(0xFFCBDCE3), fontSize = minOf(18f, labelSize).sp, lineHeight = (labelSize * 1.15f).sp)
             }
             Spacer(Modifier.height(gap))
+            // Number sits bottom-right, its right edge flush with the M/s above it.
             Text(rate.first, modifier = Modifier.fillMaxWidth(), fontSize = numberSize.sp, lineHeight = (numberSize * 1.1f).sp,
-                fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, maxLines = 1, textAlign = TextAlign.Start)
-            Spacer(Modifier.height(10.dp))
-            Canvas(Modifier.fillMaxWidth().height(3.dp)) {
-                val width = size.width * barFraction
-                drawRoundRect(Color.White.copy(alpha = .85f), Offset(size.width - width, 0f),
-                    Size(width, size.height), CornerRadius(size.height / 2f))
-            }
+                fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, maxLines = 1, textAlign = TextAlign.End)
         }
     }
 }
