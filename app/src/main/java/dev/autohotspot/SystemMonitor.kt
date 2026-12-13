@@ -43,7 +43,7 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
         }
     }
 
-    private fun sample() {
+    private suspend fun sample() {
         val state = Router.state.value
         val usage = cpuUsage()
         val freq = cpuFreqMhz()
@@ -123,7 +123,7 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
      * is not present stays null instead of becoming 0, and the root attempt is throttled so
      * an unsupported device does not spawn a process every two seconds.
      */
-    private fun power(knownVolts: Double?): Power {
+    private suspend fun power(knownVolts: Double?): Power {
         var milliamp = currentMilliAmp()
         var volts = knownVolts
         val now = System.currentTimeMillis()
