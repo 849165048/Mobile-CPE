@@ -87,9 +87,9 @@ internal class ThermalMonitor(context: Context) : AutoCloseable {
                     .any { name.contains(it) }) continue
             val preferred = listOf("cpu", "soc", "tsens", "ap-therm", "cluster", "big", "little", "mtktscpu")
                 .any { name.contains(it) }
-            val candidate = Reading(celsius, "su:" + parts.getOrNull(2).orEmpty())
+            val candidate = Reading(celsius, "su:" + parts.getOrNull(2).orEmpty(), null)
             if (preferred) return candidate
-            if (best == null || celsius > best!!.celsius) best = candidate
+            if (best == null || celsius > (best?.celsius ?: 0.0)) best = candidate
         }
         return best
     }
