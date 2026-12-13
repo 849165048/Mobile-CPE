@@ -245,39 +245,38 @@ private val DisplayConnected = Color(0xFF64DC94)
     val totalMb = state.memTotalMb
     val memory = if (usedMb != null && totalMb != null && totalMb > 0) usedMb * 100 / totalMb else null
     val positive = (state.batteryCurrentMa ?: 0) > 0
-    val half = Modifier.weight(1f)
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             GridMetric("CPU", state.cpuUsagePercent?.toString(), "%", loadTint(state.cpuUsagePercent?.toDouble(), 80.0, 95.0),
-                state.cpuUsagePercent?.let { "CPU 使用率 $it%" } ?: "CPU 使用率未知", modifier = half)
+                state.cpuUsagePercent?.let { "CPU 使用率 $it%" } ?: "CPU 使用率未知", modifier = Modifier.weight(1f))
             GridMetric("频率", state.cpuFreqMhz?.let { if (it >= 1000) String.format(Locale.ROOT, "%.2f", it / 1000.0) else "$it" },
                 if (state.cpuFreqMhz != null && state.cpuFreqMhz >= 1000) "GHz" else "MHz", DisplayMuted,
-                state.cpuFreqMhz?.let { "CPU 频率 $it 兆赫" } ?: "CPU 频率未知", modifier = half)
+                state.cpuFreqMhz?.let { "CPU 频率 $it 兆赫" } ?: "CPU 频率未知", modifier = Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             GridMetric("运存", memory?.toString(), "%", loadTint(memory?.toDouble(), 85.0, 95.0),
-                memory?.let { "运存占用 $it%" } ?: "运存未知", modifier = half)
+                memory?.let { "运存占用 $it%" } ?: "运存未知", modifier = Modifier.weight(1f))
             GridMetric("CPU 温度", state.cpuTempC?.let { String.format(Locale.ROOT, "%.1f", it) }, "°C",
                 temperatureTint(state.cpuTempC, 60.0, 70.0),
                 state.cpuTempC?.let { "CPU 温度 $it 摄氏度" } ?: "CPU 温度未知",
-                bold = state.cpuTempC != null && state.cpuTempC!! >= 70.0, modifier = half)
+                bold = state.cpuTempC != null && state.cpuTempC!! >= 70.0, modifier = Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             GridMetric("电压", state.batteryVoltageV?.let { String.format(Locale.ROOT, "%.2f", it) }, "V", DisplayMuted,
-                state.batteryVoltageV?.let { "电池电压 ${String.format(Locale.ROOT, "%.2f", it)} 伏" } ?: "电压未知", modifier = half)
+                state.batteryVoltageV?.let { "电池电压 ${String.format(Locale.ROOT, "%.2f", it)} 伏" } ?: "电压未知", modifier = Modifier.weight(1f))
             GridMetric("电流", state.batteryCurrentMa?.let { String.format(Locale.ROOT, "%+d", it) }, "mA",
                 if (positive) DisplayConnected else DisplayMuted,
                 state.batteryCurrentMa?.let { if (it > 0) "充电电流 $it 毫安" else "放电电流 ${-it} 毫安" } ?: "电流未知",
-                modifier = half)
+                modifier = Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             GridMetric("功率", state.batteryPowerW?.let { String.format(Locale.ROOT, "%.2f", it) }, "W",
                 if (positive) DisplayConnected else DisplayMuted,
-                state.batteryPowerW?.let { "功率 ${String.format(Locale.ROOT, "%.2f", it)} 瓦" } ?: "功率未知", modifier = half)
+                state.batteryPowerW?.let { "功率 ${String.format(Locale.ROOT, "%.2f", it)} 瓦" } ?: "功率未知", modifier = Modifier.weight(1f))
             GridMetric("电池温度", state.batteryTempC?.let { String.format(Locale.ROOT, "%.1f", it) }, "°C",
                 if (state.batteryCharging) DisplayConnected else temperatureTint(state.batteryTempC, 43.0, 48.0),
                 state.batteryTempC?.let { "电池温度 $it 摄氏度" } ?: "电池温度未知",
-                bold = state.batteryCharging || (state.batteryTempC != null && state.batteryTempC!! >= 48.0), modifier = half)
+                bold = state.batteryCharging || (state.batteryTempC != null && state.batteryTempC!! >= 48.0), modifier = Modifier.weight(1f))
         }
     }
 }
