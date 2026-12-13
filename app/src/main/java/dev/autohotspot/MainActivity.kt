@@ -135,8 +135,9 @@ class MainActivity : ComponentActivity() {
                 }
                 if (settings) SettingsScreen(state, options, xposed, guardian, rootSettings, scroll,
                     SettingsActions(::save, XposedConnection::syncAndRequest, ::openSystem,
-                        { permission.launch(arrayOf(Manifest.permission.READ_PHONE_STATE)) }, ::copyDiagnostics, ::viewSource))
-                else RouterDisplay(state, options, { settings = true }, { mode, enabled -> save { it.withSharing(mode, enabled) } }, ::openOriginalHome)
+                        { permission.launch(arrayOf(Manifest.permission.READ_PHONE_STATE)) }, ::copyDiagnostics, ::viewSource,
+                        ::openOriginalHome))
+                else RouterDisplay(state, options, { settings = true }, { mode, enabled -> save { it.withSharing(mode, enabled) } })
                 UpdateHost(this@MainActivity)
             }
         }

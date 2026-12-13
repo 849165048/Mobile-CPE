@@ -22,7 +22,8 @@ internal class SettingsActions(
     val openSystem: (String) -> Unit,
     val requestPhone: () -> Unit,
     val copyDiagnostics: () -> Unit,
-    val viewSource: () -> Unit
+    val viewSource: () -> Unit,
+    val openOriginal: () -> Unit
 )
 
 @Composable internal fun SettingsScreen(state: RouterState, options: Options, xposed: XposedState,
@@ -69,12 +70,14 @@ internal class SettingsActions(
                         root.error != null -> "Root 同步失败：${root.error}"
                         root.pending -> "正在应用"
                         root.homeError != null -> root.homeError
-                        root.homeEffective == true -> "已生效 · 底部上划进入原桌面"
+                        root.homeEffective == true -> "已生效 · 可用下方按钮进入原桌面"
                         else -> ""
                     }, options.forceHome) { value -> actions.change { it.copy(forceHome = value) } }
                     Text("${xposed.framework} · API ${if (xposed.api == 0) "—" else xposed.api}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Text("实际作用域：${xposed.scopes.sorted().joinToString().ifEmpty { "尚未授权" }}", fontSize = 12.sp, color = Muted)
                     Text(xposed.message, fontSize = 12.sp, color = if (xposed.granted) Teal else Orange)
+                    OutlinedButton(onClick = actions.openOriginal) { Text("打开原桌面") }
+                    Text("面板上不再有上划手势，需要回原桌面时从这里进入", fontSize = 12.sp, color = Muted)
                     OutlinedButton(onClick = actions.requestScopes, enabled = xposed.canRequest) {
                         Text(if (xposed.requesting) "等待管理器确认" else if (xposed.granted) "同步作用域" else "同步并申请作用域")
                     }

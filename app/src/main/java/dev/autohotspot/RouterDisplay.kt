@@ -2,7 +2,6 @@ package dev.autohotspot
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -17,7 +16,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
@@ -44,7 +42,7 @@ private val DisplayRule = Color(0xFF36525B)
 private val DisplayConnected = Color(0xFF64DC94)
 
 @Composable internal fun RouterDisplay(state: RouterState, options: Options, openSettings: () -> Unit,
-                                     changeSharing: (Sharing, Boolean) -> Unit, openOriginal: () -> Unit) {
+                                     changeSharing: (Sharing, Boolean) -> Unit) {
     val burnInOffset = rememberBurnInOffset(options.burnInProtection)
     val shiftInset = with(LocalDensity.current) { BurnInPath.RADIUS_PX.toDp() }
     Surface(Modifier.fillMaxSize().combinedClickable(
@@ -125,11 +123,11 @@ private val DisplayConnected = Color(0xFF64DC94)
                         }
                     }
                 }
-                OriginalHomeGesture(openOriginal)
             }
         }
     }
 }
+
 @Composable private fun DisplayClock(batteryLevel: Int?, charging: Boolean) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val now by produceState(System.currentTimeMillis(), lifecycle) {
@@ -243,26 +241,6 @@ private fun batteryTint(level: Int?, charging: Boolean): Color = when {
             color = tint, maxLines = 1)
     }
 }
-@Composable private fun OriginalHomeGesture(openOriginal: () -> Unit) {
-    val threshold = with(LocalDensity.current) { 40.dp.toPx() }
-    Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.systemGestures.only(WindowInsetsSides.Bottom))
-        .height(36.dp).semantics { contentDescription = "上划打开原桌面" }
-        .pointerInput(openOriginal, threshold) {
-            var upward = 0f
-            detectVerticalDragGestures(onDragStart = { upward = 0f }, onDragEnd = {
-                if (upward >= threshold) openOriginal()
-            }, onDragCancel = { upward = 0f }) { change, amount ->
-                upward -= amount
-                change.consume()
-            }
-        }, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(26.dp, 10.dp)) {
-            drawLine(DisplayMuted, Offset(0f, size.height), Offset(size.width / 2, 0f), 2.dp.toPx(), StrokeCap.Round)
-            drawLine(DisplayMuted, Offset(size.width / 2, 0f), Offset(size.width, size.height), 2.dp.toPx(), StrokeCap.Round)
-        }
-    }
-}
-
 @Composable private fun SharingIcon(mode: Sharing, tint: Color, status: String) {
     Canvas(Modifier.size(28.dp).semantics { contentDescription = "${mode.label}状态"; stateDescription = status }) {
         withTransform({ scale(size.width / 24f, size.height / 24f, Offset.Zero) }) {

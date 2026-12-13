@@ -9,8 +9,8 @@ android {
         applicationId = "dev.autohotspot"
         minSdk = 28
         targetSdk = 35
-        versionCode = 35
-        versionName = "0.11.3"
+        versionCode = 36
+        versionName = "0.11.4"
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
