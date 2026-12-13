@@ -87,10 +87,14 @@ private val DisplayConnected = Color(0xFF64DC94)
                         add(state.dbm?.let { "$it dBm" } ?: "信号 ${state.signal?.let { "$it/4" } ?: "—"}")
                         add(when { !state.running -> "守护已暂停"; !state.root -> "Root 未连接"; else -> "守护运行中" })
                     }.joinToString("  ·  "), fontSize = 12.sp, color = DisplayMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (!compact) ResourceLine(state.cpuUsagePercent, state.cpuFreqMhz, state.memUsedMb,
+                    // Landscape keeps the two single-line rows: four figures per row still fit.
+                    // Portrait stacks the same eight figures as a 2 x 4 grid instead of letting
+                    // the last cell run off the edge of a 360dp panel.
+                    if (!compact && landscape) ResourceLine(state.cpuUsagePercent, state.cpuFreqMhz, state.memUsedMb,
                         state.memTotalMb, state.cpuTempC)
-                    if (!compact) PowerLine(state.batteryVoltageV, state.batteryCurrentMa, state.batteryPowerW,
+                    if (!compact && landscape) PowerLine(state.batteryVoltageV, state.batteryCurrentMa, state.batteryPowerW,
                         state.batteryTempC, state.batteryCharging)
+                    if (!compact && !landscape) TelemetryGrid(state)
                     if (!compact) EstimateLine(state.estimateTargetMillis, state.estimateCharging)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(state.cellular.aggregation, fontSize = 12.sp, color = DisplayMuted)
@@ -125,16 +129,22 @@ private val DisplayConnected = Color(0xFF64DC94)
                         val toggle: @Composable () -> Unit = {
                             Switch(mode in options.desired, { changeSharing(mode, it) },
                                 modifier = Modifier.semantics { contentDescription = mode.label },
-                                colors = SwitchDefaults.colors(checkedTrackColor = Color.White, checkedThumbColor = DisplayBackground,
-                                    uncheckedTrackColor = DisplayBackground, uncheckedBorderColor = Color.White, uncheckedThumbColor = Color.White))
+                                colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF4EC3F0),
+                                    checkedThumbColor = Color.White, checkedBorderColor = Color.Transparent,
+                                    uncheckedTrackColor = Color(0xEB2C343A), uncheckedBorderColor = Color(0x29FFFFFF),
+                                    uncheckedThumbColor = Color.White))
                         }
                         if (landscape) Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
                             SharingIcon(mode, iconTint, iconStatus)
                             toggle()
                         } else Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // Portrait stacks icon / label / switch, and keeps the wallpaper visible:
+                            // no card, no scrim behind the row.
                             SharingIcon(mode, iconTint, iconStatus)
+                            Text(mode.label, fontSize = 12.sp, lineHeight = 15.sp, color = Color(0xFFDCE8F2),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                             toggle()
                         }
                     }
@@ -221,6 +231,67 @@ private val DisplayConnected = Color(0xFF64DC94)
             if (charging) DisplayConnected else temperatureTint(batteryTemp, 43.0, 48.0),
             bold = charging || (batteryTemp != null && batteryTemp >= 48.0),
             description = batteryTemp?.let { "电池温度 $it 摄氏度" } ?: "电池温度未知")
+    }
+}
+
+/**
+ * Portrait counterpart of [ResourceLine] + [PowerLine]: the same eight figures laid out as a
+ * 2 x 4 grid, so each cell owns half the panel width and the right-most value never crosses
+ * the screen edge. Order is chosen so the two CPU readings and the two battery readings line
+ * up vertically (CPU / 运存 / 电压 / 功率 on the left).
+ */
+@Composable private fun TelemetryGrid(state: RouterState) {
+    val usedMb = state.memUsedMb
+    val totalMb = state.memTotalMb
+    val memory = if (usedMb != null && totalMb != null && totalMb > 0) usedMb * 100 / totalMb else null
+    val positive = (state.batteryCurrentMa ?: 0) > 0
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            GridMetric("CPU", state.cpuUsagePercent?.toString(), "%", loadTint(state.cpuUsagePercent?.toDouble(), 80.0, 95.0),
+                state.cpuUsagePercent?.let { "CPU 使用率 $it%" } ?: "CPU 使用率未知")
+            GridMetric("频率", state.cpuFreqMhz?.let { if (it >= 1000) String.format(Locale.ROOT, "%.2f", it / 1000.0) else "$it" },
+                if (state.cpuFreqMhz != null && state.cpuFreqMhz >= 1000) "GHz" else "MHz", DisplayMuted,
+                state.cpuFreqMhz?.let { "CPU 频率 $it 兆赫" } ?: "CPU 频率未知")
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            GridMetric("运存", memory?.toString(), "%", loadTint(memory?.toDouble(), 85.0, 95.0),
+                memory?.let { "运存占用 $it%" } ?: "运存未知")
+            GridMetric("CPU 温度", state.cpuTempC?.let { String.format(Locale.ROOT, "%.1f", it) }, "°C",
+                temperatureTint(state.cpuTempC, 60.0, 70.0),
+                state.cpuTempC?.let { "CPU 温度 $it 摄氏度" } ?: "CPU 温度未知",
+                bold = state.cpuTempC != null && state.cpuTempC!! >= 70.0)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            GridMetric("电压", state.batteryVoltageV?.let { String.format(Locale.ROOT, "%.2f", it) }, "V", DisplayMuted,
+                state.batteryVoltageV?.let { "电池电压 ${String.format(Locale.ROOT, "%.2f", it)} 伏" } ?: "电压未知")
+            GridMetric("电流", state.batteryCurrentMa?.let { String.format(Locale.ROOT, "%+d", it) }, "mA",
+                if (positive) DisplayConnected else DisplayMuted,
+                state.batteryCurrentMa?.let { if (it > 0) "充电电流 $it 毫安" else "放电电流 ${-it} 毫安" } ?: "电流未知")
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            GridMetric("功率", state.batteryPowerW?.let { String.format(Locale.ROOT, "%.2f", it) }, "W",
+                if (positive) DisplayConnected else DisplayMuted,
+                state.batteryPowerW?.let { "功率 ${String.format(Locale.ROOT, "%.2f", it)} 瓦" } ?: "功率未知")
+            GridMetric("电池温度", state.batteryTempC?.let { String.format(Locale.ROOT, "%.1f", it) }, "°C",
+                if (state.batteryCharging) DisplayConnected else temperatureTint(state.batteryTempC, 43.0, 48.0),
+                state.batteryTempC?.let { "电池温度 $it 摄氏度" } ?: "电池温度未知",
+                bold = state.batteryCharging || (state.batteryTempC != null && state.batteryTempC!! >= 48.0))
+        }
+    }
+}
+
+/** One grid cell: label at the left edge, value + unit hugging the right edge of its half. */
+@Composable private fun GridMetric(label: String, value: String?, unit: String, tint: Color,
+                                   description: String?, bold: Boolean = false) {
+    Row(Modifier.semantics { contentDescription = description ?: "$label ${value ?: "—"}" },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, fontSize = 13.sp, lineHeight = 18.sp, color = DisplayMuted, maxLines = 1,
+            modifier = Modifier.weight(1f))
+        Text(value ?: "—", fontSize = 14.5.sp, lineHeight = 18.sp, fontFamily = FontFamily.Monospace, maxLines = 1,
+            color = if (value == null) Color(0xFF6F868C) else tint,
+            fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
+        Text(unit, fontSize = 10.5.sp, lineHeight = 18.sp, fontFamily = FontFamily.Monospace, maxLines = 1,
+            color = Color(0xFFBFCED4))
     }
 }
 
@@ -383,14 +454,24 @@ private fun speed(value: Double?): Pair<String, String> =
         val numberSize = minOf(124f, maxWidth.value / (maxOf(rate.first.length, 6) * .62f * scale), maxHeight.value * .5f / scale).coerceAtLeast(6f)
         val labelSize = minOf(20f, maxHeight.value * .18f / scale).coerceAtLeast(6f)
         val gap = minOf(12f, maxHeight.value * .08f).dp
+        // Level meter: idle sits at a stub the same width as the design, and load grows it to
+        // full width once the link is around 100 Mbit/s.
+        val level = ((value ?: 0.0) / 12_500_000.0).coerceIn(0.0, 1.0).toFloat()
+        val barFraction = 0.22f + 0.78f * level
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(label, color = DisplayMuted, fontSize = labelSize.sp, lineHeight = (labelSize * 1.15f).sp, modifier = Modifier.weight(1f))
-                Text(rate.second, color = DisplayMuted, fontSize = minOf(18f, labelSize).sp, lineHeight = (labelSize * 1.15f).sp)
+                Text(rate.second, color = Color(0xFFCBDCE3), fontSize = minOf(18f, labelSize).sp, lineHeight = (labelSize * 1.15f).sp)
             }
             Spacer(Modifier.height(gap))
             Text(rate.first, modifier = Modifier.fillMaxWidth(), fontSize = numberSize.sp, lineHeight = (numberSize * 1.1f).sp,
-                fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, maxLines = 1, textAlign = TextAlign.End)
+                fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, maxLines = 1, textAlign = TextAlign.Start)
+            Spacer(Modifier.height(10.dp))
+            Canvas(Modifier.fillMaxWidth().height(3.dp)) {
+                val width = size.width * barFraction
+                drawRoundRect(Color.White.copy(alpha = .85f), Offset(size.width - width, 0f),
+                    Size(width, size.height), CornerRadius(size.height / 2f))
+            }
         }
     }
 }
