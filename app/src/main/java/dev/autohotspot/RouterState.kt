@@ -28,6 +28,7 @@ data class RouterState(
     val batteryVoltageV: Double? = null, val batteryCurrentMa: Int? = null, val batteryPowerW: Double? = null,
     val cpuUsagePercent: Int? = null, val cpuFreqMhz: Int? = null,
     val memUsedMb: Int? = null, val memTotalMb: Int? = null,
+    val estimateTargetMillis: Long? = null, val estimateCharging: Boolean = false,
     val cellular: CellularInfo = CellularInfo(),
     val status: String = "正在连接 Root", val events: List<String> = emptyList(),
     val ethernetSupported: Boolean = android.os.Build.VERSION.SDK_INT >= 30,

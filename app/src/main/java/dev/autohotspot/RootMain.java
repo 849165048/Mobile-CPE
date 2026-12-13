@@ -44,6 +44,7 @@ public final class RootMain {
                             reply(new JSONObject().put("ok", true).put("protection", backgroundLease.sync(context, protection)));
                             break;
                         case "thermal": reply(ThermalProbe.read(true)); break;
+                case "power": reply(PowerProbe.read()); break;
                         case "start": reply(change(request.getInt("type"), true)); break;
                         case "stop": reply(change(request.getInt("type"), false)); break;
                         case "update": reply(RootUpdateWorker.prepare(context, request.getJSONObject("data"))); break;

@@ -4,15 +4,16 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.BatteryManager
 import kotlinx.coroutines.*
+import org.json.JSONObject
 import java.io.File
 
 /**
- * Resource figures for the second half of the panel: CPU load, core frequency,
- * memory pressure and the power draw the battery is currently seeing.
+ * Resource figures for the panel: CPU load, core frequency, memory pressure, the power
+ * draw the battery is seeing and how long that draw leaves.
  *
  * Everything here is a cheap local read, so it polls on a 2 second beat instead of
- * waiting for a system broadcast: current draw and CPU load change constantly and
- * would look frozen if they only moved on plug events.
+ * waiting for a system broadcast: current draw and CPU load change constantly and would
+ * look frozen if they only moved on plug events.
  */
 internal class SystemMonitor(context: Context) : AutoCloseable {
     private val app = context.applicationContext
@@ -24,6 +25,15 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
     private var lastTotal = -1L
     private var lastIdle = -1L
 
+    private var root: RootClient? = null
+    private var fallbackAt = 0L
+    private var fallbackVolts: Double? = null
+    private var fallbackMilliamp: Int? = null
+
+    // Remaining-time estimate: one level sample per minute over a 30 minute window.
+    private val samples = ArrayDeque<Pair<Long, Int>>()
+    private var ratePercentPerSecond = 0.0
+
     init {
         scope.launch {
             while (isActive) {
@@ -34,20 +44,26 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
     }
 
     private fun sample() {
+        val state = Router.state.value
         val usage = cpuUsage()
         val freq = cpuFreqMhz()
         val memory = memory()
-        val current = currentMilliAmp()
-        val state = Router.state.value
-        val power = if (current != null && state.batteryVoltageV != null && state.batteryVoltageV > 0)
-            Math.round(state.batteryVoltageV * current / 1000.0 * 100.0) / 100.0 else null
+        val power = power(state.batteryVoltageV)
+        val estimate = estimate(state.batteryLevel, power.charging)
+        val volts = state.batteryVoltageV ?: power.volts
+        val current = power.milliamp
+        val watts = if (current != null && volts != null && volts > 0)
+            Math.round(volts * current / 1000.0 * 100.0) / 100.0 else null
         if (usage == state.cpuUsagePercent && freq == state.cpuFreqMhz && memory?.first == state.memUsedMb &&
-            memory?.second == state.memTotalMb && current == state.batteryCurrentMa && power == state.batteryPowerW) return
+            memory?.second == state.memTotalMb && current == state.batteryCurrentMa && watts == state.batteryPowerW &&
+            volts == state.batteryVoltageV && estimate?.first == state.estimateTargetMillis &&
+            (estimate?.second ?: false) == state.estimateCharging) return
         Router.update {
             it.copy(
                 cpuUsagePercent = usage, cpuFreqMhz = freq,
                 memUsedMb = memory?.first, memTotalMb = memory?.second,
-                batteryCurrentMa = current, batteryPowerW = power
+                batteryVoltageV = volts, batteryCurrentMa = current, batteryPowerW = watts,
+                estimateTargetMillis = estimate?.first, estimateCharging = estimate?.second ?: false
             )
         }
     }
@@ -77,8 +93,7 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
      * core is what a glance is looking for.
      */
     private fun cpuFreqMhz(): Int? {
-        val cpu = File("/sys/devices/system/cpu")
-        val cores = cpu.listFiles { file -> file.name.matches(Regex("cpu\\d+")) } ?: return null
+        val cores = File("/sys/devices/system/cpu").listFiles { file -> file.name.matches(Regex("cpu\\d+")) } ?: return null
         var best = 0
         for (core in cores) {
             val raw = runCatching {
@@ -100,10 +115,41 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
         return used to total
     }
 
+    private data class Power(val volts: Double?, val milliamp: Int?, val charging: Boolean)
+
     /**
-     * BATTERY_PROPERTY_CURRENT_NOW is documented in microamps, but several vendors
-     * report milliamps, so the unit is inferred from magnitude. A sensor that is not
-     * present returns Int.MIN_VALUE and must stay null rather than become 0.
+     * Three paths, cheapest first: the framework property, the power_supply nodes (readable
+     * in-process on a few ROMs), then the same nodes through the root helper. A sensor that
+     * is not present stays null instead of becoming 0, and the root attempt is throttled so
+     * an unsupported device does not spawn a process every two seconds.
+     */
+    private fun power(knownVolts: Double?): Power {
+        var milliamp = currentMilliAmp()
+        var volts = knownVolts
+        val now = System.currentTimeMillis()
+        if (milliamp == null || volts == null) {
+            if (now - fallbackAt > 15_000L) {
+                fallbackAt = now
+                val direct = runCatching { PowerProbe.read() }.getOrNull()
+                fallbackVolts = direct?.optDouble("volts", Double.NaN)?.takeIf { it.isFinite() && it > 0 }
+                fallbackMilliamp = direct?.optInt("milliamp", Int.MIN_VALUE)?.takeIf { it != Int.MIN_VALUE && it != 0 }
+                if (milliamp == null && fallbackMilliamp == null) {
+                    val client = root ?: runCatching { RootClient(app) }.getOrNull()?.also { root = it }
+                    val reply: JSONObject? = client?.let { runCatching { it.request("power") }.getOrNull() }
+                    fallbackVolts = reply?.optDouble("volts", Double.NaN)?.takeIf { it.isFinite() && it > 0 } ?: fallbackVolts
+                    fallbackMilliamp = reply?.optInt("milliamp", Int.MIN_VALUE)?.takeIf { it != Int.MIN_VALUE && it != 0 } ?: fallbackMilliamp
+                }
+            }
+            if (milliamp == null) milliamp = fallbackMilliamp
+            if (volts == null) volts = fallbackVolts
+        }
+        val charging = (milliamp ?: 0) > 0
+        return Power(volts, milliamp, charging)
+    }
+
+    /**
+     * BATTERY_PROPERTY_CURRENT_NOW is documented in microamps, but several vendors report
+     * milliamps, so the unit is inferred from magnitude.
      */
     private fun currentMilliAmp(): Int? {
         val raw = runCatching { battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) }.getOrNull()
@@ -112,9 +158,36 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
         return milli.takeIf { Math.abs(it) in 1..12_000 }
     }
 
+    /**
+     * Extrapolates the remaining time from how fast the level actually moves, which needs no
+     * battery capacity figure and works the same while charging. Returns null until the
+     * window holds at least five minutes and a full percent of drift, so the panel shows
+     * "统计中…" rather than a made-up number.
+     */
+    private fun estimate(level: Int?, charging: Boolean): Pair<Long, Boolean>? {
+        if (level == null) return null
+        val now = System.currentTimeMillis()
+        if (samples.isEmpty() || now - samples.last().first >= 60_000L) samples.addLast(now to level)
+        while (samples.size > 2 && now - samples.first().first > 30 * 60_000L) samples.removeFirst()
+        val first = samples.first()
+        val last = samples.last()
+        val span = (last.first - first.first) / 1000.0
+        val delta = (last.second - first.second).toDouble()
+        if (span < 300.0 || Math.abs(delta) < 1.0) return null
+        val observed = delta / span
+        ratePercentPerSecond = if (ratePercentPerSecond == 0.0) observed else ratePercentPerSecond * 0.6 + observed * 0.4
+        val rate = ratePercentPerSecond
+        if (Math.abs(rate) < 0.0001) return null
+        val remainingSeconds = if (rate < 0) level / -rate else (100 - level) / rate
+        if (remainingSeconds <= 0 || remainingSeconds > 40 * 3600) return null
+        return (now + (remainingSeconds * 1000).toLong()) to (rate > 0)
+    }
+
     override fun close() {
         scope.cancel()
+        root?.close()
+        root = null
         Router.update { it.copy(cpuUsagePercent = null, cpuFreqMhz = null, memUsedMb = null, memTotalMb = null,
-            batteryCurrentMa = null, batteryPowerW = null) }
+            batteryCurrentMa = null, batteryPowerW = null, estimateTargetMillis = null, estimateCharging = false) }
     }
 }

@@ -1,6 +1,8 @@
 package dev.autohotspot
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -11,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -19,12 +22,14 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -45,10 +50,17 @@ private val DisplayConnected = Color(0xFF64DC94)
                                      changeSharing: (Sharing, Boolean) -> Unit) {
     val burnInOffset = rememberBurnInOffset(options.burnInProtection)
     val shiftInset = with(LocalDensity.current) { BurnInPath.RADIUS_PX.toDp() }
-    Surface(Modifier.fillMaxSize().combinedClickable(
+    Box(Modifier.fillMaxSize().combinedClickable(
         interactionSource = remember { MutableInteractionSource() }, indication = null,
         onClick = {}, onLongClick = openSettings, onLongClickLabel = "打开设备设置"
-    ), color = DisplayBackground, contentColor = Color.White) {
+    )) {
+        // Artwork layer, then a fixed scrim: the panel is a dashboard, so the reads have to
+        // win over the picture no matter which part of it happens to sit underneath.
+        Image(painterResource(R.drawable.panel_background), contentDescription = null,
+            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+            0f to Color(0xAA04141C), 0.42f to Color(0x9904141C), 1f to Color(0xE604141C))))
+        Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = Color.White) {
         BoxWithConstraints(Modifier.fillMaxSize().displayCutoutPadding().padding(horizontal = 24.dp, vertical = 20.dp).padding(shiftInset)) {
             val landscape = maxWidth > maxHeight
             val compact = landscape && maxHeight < 300.dp * LocalDensity.current.fontScale
@@ -79,6 +91,7 @@ private val DisplayConnected = Color(0xFF64DC94)
                         state.memTotalMb, state.cpuTempC)
                     if (!compact) PowerLine(state.batteryVoltageV, state.batteryCurrentMa, state.batteryPowerW,
                         state.batteryTempC, state.batteryCharging)
+                    if (!compact) EstimateLine(state.estimateTargetMillis, state.estimateCharging)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(state.cellular.aggregation, fontSize = 12.sp, color = DisplayMuted)
                         Text(state.cellular.limit, fontSize = 12.sp, color = DisplayMuted)
@@ -127,6 +140,7 @@ private val DisplayConnected = Color(0xFF64DC94)
                     }
                 }
             }
+        }
         }
     }
 }
@@ -181,7 +195,6 @@ private val DisplayConnected = Color(0xFF64DC94)
         Dot()
         val memory = if (usedMb != null && totalMb != null && totalMb > 0) usedMb * 100 / totalMb else null
         Metric("运存", memory?.let { "$it%" } ?: "—", loadTint(memory?.toDouble(), 85.0, 95.0),
-            sub = if (usedMb != null && totalMb != null) String.format(Locale.ROOT, "%.1f/%.1fG", usedMb / 1024.0, totalMb / 1024.0) else null,
             description = memory?.let { "运存占用 $it%" } ?: "运存未知")
         Dot()
         Metric("CPU", cpuTemp?.let { String.format(Locale.ROOT, "%.1f°C", it) } ?: "—",
@@ -212,6 +225,40 @@ private val DisplayConnected = Color(0xFF64DC94)
 }
 
 @Composable private fun Dot() = Text("·", fontSize = 12.sp, color = DisplayRule)
+
+/**
+ * Remaining time on its own line, left edge flush with the two rows above it.
+ *
+ * The monitor hands over a target instant rather than a duration, so the seconds tick down
+ * locally instead of stepping two at a time with the poll, and a fresh estimate just moves
+ * the target. Label and colour flip with the charging direction; an empty window reads
+ * "统计中…" rather than a guess.
+ */
+@Composable private fun EstimateLine(target: Long?, charging: Boolean) {
+    val ticker = produceState(System.currentTimeMillis(), target) {
+        if (target == null) return@produceState
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(1000L - System.currentTimeMillis() % 1000L)
+        }
+    }
+    val remaining = target?.let { ((it - ticker.value) / 1000L).coerceAtLeast(0L) }
+    val label = if (charging) "预计充满" else "预计续航"
+    val reading = remaining?.let {
+        String.format(Locale.ROOT, "%d 小时 %02d 分 %02d 秒", it / 3600, it % 3600 / 60, it % 60)
+    } ?: "统计中…"
+    val description = if (remaining != null) "$label $reading" else "$label 统计中"
+    Row(Modifier.semantics { contentDescription = description }, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, fontSize = 12.sp, lineHeight = 16.sp, color = DisplayMuted, maxLines = 1)
+        Text(reading, fontSize = 12.5.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, maxLines = 1,
+            color = when {
+                remaining == null -> Color(0xFF8FA8AE)
+                charging -> DisplayConnected
+                else -> Color(0xFFE4F0F2)
+            }, fontWeight = FontWeight.SemiBold)
+    }
+}
 
 /** Amber near the ceiling, red at it: the panel should shout before the phone throttles. */
 private fun loadTint(value: Double?, warm: Double, hot: Double): Color = when {
