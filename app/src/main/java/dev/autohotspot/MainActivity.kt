@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val report = AppDiagnostics.report(this@MainActivity)
-                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("手机CPE诊断", report))
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("MCPE诊断", report))
                 Toast.makeText(this@MainActivity, "诊断报告已复制", Toast.LENGTH_SHORT).show()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { Toast.makeText(this@MainActivity, "复制失败：${error.message}", Toast.LENGTH_LONG).show() }
@@ -82,6 +82,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Draw behind the status and navigation bars. Hiding the bars alone still reserves
+        // their insets, which is what showed up as black bands at the top and bottom.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        run {
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        }
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = true
             isAppearanceLightNavigationBars = true

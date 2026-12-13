@@ -45,6 +45,7 @@ public final class RootMain {
                             break;
                         case "thermal": reply(ThermalProbe.read(true)); break;
                 case "power": reply(PowerProbe.read()); break;
+                        case "stat": reply(new JSONObject().put("ok", true).put("line", cpuStatLine())); break;
                         case "start": reply(change(request.getInt("type"), true)); break;
                         case "stop": reply(change(request.getInt("type"), false)); break;
                         case "update": reply(RootUpdateWorker.prepare(context, request.getJSONObject("data"))); break;
@@ -166,6 +167,18 @@ public final class RootMain {
         Object tether = backend.manager;
         try { return new JSONArray(Arrays.asList((String[]) tether.getClass().getMethod(name).invoke(tether))); }
         catch (Exception ignored) { return new JSONArray(); }
+    }
+
+    /**
+     * First aggregate line of /proc/stat, read as root: apps are denied this file on most
+     * ROMs, so the panel asks the helper instead of giving up on CPU load.
+     */
+    private static String cpuStatLine() {
+        try (BufferedReader reader = new BufferedReader(new FileReader("/proc/stat"))) {
+            String line;
+            while ((line = reader.readLine()) != null) if (line.startsWith("cpu ")) return line;
+        } catch (Exception ignored) { }
+        return "";
     }
 
     private static JSONObject snapshot() throws Exception {

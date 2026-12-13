@@ -60,7 +60,10 @@ internal class BatteryMonitor(context: Context) : AutoCloseable {
             val next = percent ?: current.batteryLevel
             if (next == current.batteryLevel && charging == current.batteryCharging && voltage == current.batteryVoltageV &&
                 temperature == current.batteryTempC) current
-            else current.copy(batteryLevel = next, batteryCharging = charging, batteryTempC = temperature)
+            // Voltage has to ride along: it is the only in-process source, and without it
+            // the panel can never derive wattage (V × A).
+            else current.copy(batteryLevel = next, batteryCharging = charging, batteryTempC = temperature,
+                batteryVoltageV = voltage ?: current.batteryVoltageV)
         }
     }
 

@@ -69,10 +69,37 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
     }
 
     /** Idle + iowait over total jiffies, between the previous and this sample. */
-    private fun cpuUsage(): Int? {
-        val line = runCatching {
-            File("/proc/stat").useLines { lines -> lines.firstOrNull { it.startsWith("cpu ") } }
-        }.getOrNull() ?: return null
+    private suspend fun cpuUsage(): Int? {
+        val line = readProcStat() ?: readProcStatViaRoot()
+        val parsed = line?.let { percentFromStat(it) }
+        if (parsed != null) return parsed
+        // Both jiffy sources are hidden: fall back to how hard the cores are clocked,
+        // which is the next best "is the SoC busy" signal on a per-core DVFS SoC.
+        return frequencyLoad()
+    }
+
+    private fun readProcStat(): String? = runCatching {
+        File("/proc/stat").useLines { lines -> lines.firstOrNull { it.startsWith("cpu ") } }
+    }.getOrNull()
+
+    private var rootStatClient: RootClient? = null
+    private var rootStatFailedAt = 0L
+
+    /** procfs is hidden from apps on many ROMs, but the root helper reads it in one call. */
+    private suspend fun readProcStatViaRoot(): String? {
+        if (System.currentTimeMillis() - rootStatFailedAt < 60_000L) return null
+        val client = rootStatClient ?: runCatching { RootClient(app) }.getOrNull()?.also { rootStatClient = it }
+            ?: run { rootStatFailedAt = System.currentTimeMillis(); return null }
+        val reply = runCatching { client.request("stat") }.getOrNull()
+        val line = reply?.optString("line", "")?.takeIf { it.isNotEmpty() && it.contains("cpu") }
+        if (line == null) {
+            rootStatFailedAt = System.currentTimeMillis()
+            return null
+        }
+        return line
+    }
+
+    private fun percentFromStat(line: String): Int? {
         val values = line.trim().split(Regex("\\s+")).drop(1).mapNotNull { it.toLongOrNull() }
         if (values.size < 4) return null
         val idle = (values.getOrNull(3) ?: 0L) + (values.getOrNull(4) ?: 0L)
@@ -85,6 +112,32 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
         val deltaTotal = (total - previousTotal).toDouble()
         val deltaIdle = (idle - previousIdle).toDouble()
         return ((1.0 - deltaIdle / deltaTotal) * 100.0).toInt().coerceIn(0, 100)
+    }
+
+    /**
+     * Last resort when neither procfs source answers: average current clock against each
+     * core's top clock. Idle cores sit at their minimum, so the ratio tracks load closely
+     * enough for a glance, and it never throws.
+     */
+    private fun frequencyLoad(): Int? {
+        val cores = File("/sys/devices/system/cpu").listFiles { file -> file.name.matches(Regex("cpu\\d+")) } ?: return null
+        var sum = 0.0
+        var counted = 0
+        for (core in cores) {
+            val current = runCatching {
+                File(core, "cpufreq/scaling_cur_freq").takeIf { it.canRead() }?.readText()?.trim()?.toDoubleOrNull()
+            }.getOrNull() ?: continue
+            val max = runCatching {
+                listOf("cpufreq/cpuinfo_max_freq", "cpufreq/scaling_max_freq")
+                    .map { File(core, it) }
+                    .firstOrNull { it.canRead() }?.readText()?.trim()?.toDoubleOrNull()
+            }.getOrNull() ?: continue
+            if (max <= 0.0) continue
+            sum += (current / max).coerceIn(0.0, 1.0)
+            counted++
+        }
+        if (counted == 0) return null
+        return ((sum / counted) * 100.0).toInt().coerceIn(0, 100)
     }
 
     /**
@@ -187,6 +240,8 @@ internal class SystemMonitor(context: Context) : AutoCloseable {
         scope.cancel()
         root?.close()
         root = null
+        rootStatClient?.close()
+        rootStatClient = null
         Router.update { it.copy(cpuUsagePercent = null, cpuFreqMhz = null, memUsedMb = null, memTotalMb = null,
             batteryCurrentMa = null, batteryPowerW = null, estimateTargetMillis = null, estimateCharging = false) }
     }

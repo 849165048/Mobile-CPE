@@ -18,7 +18,8 @@
         <package android:name="com.android.networkstack" />
         <package android:name="com.google.android.networkstack" />
     </queries>
-    <application android:name=".RouterApplication" android:label="手机CPE" android:icon="@drawable/ic_router" android:description="@string/module_description"
+    <application android:name=".RouterApplication" android:label="MCPE" android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher" android:description="@string/module_description"
         android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:fullBackupContent="false"
         android:supportsRtl="true" android:directBootAware="true" android:dataExtractionRules="@xml/data_extraction_rules">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">

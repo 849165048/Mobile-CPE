@@ -41,7 +41,7 @@ class HotspotService : Service() {
         nm.createNotificationChannel(NotificationChannel("watchdog", "共享守护", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val notice = Notification.Builder(this, "watchdog").setSmallIcon(dev.autohotspot.R.drawable.ic_router)
-            .setContentTitle("手机CPE").setContentText("共享守护运行中")
+            .setContentTitle("MCPE").setContentText("共享守护运行中")
             .setContentIntent(open).setOngoing(true).build()
         startForeground(1, notice)
         cellular = CellularMonitor(this)

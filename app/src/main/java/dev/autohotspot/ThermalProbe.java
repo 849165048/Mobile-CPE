@@ -95,6 +95,14 @@ public final class ThermalProbe {
         List<File> zones = new ArrayList<>();
         File[] thermal = new File(THERMAL).listFiles();
         if (thermal != null) for (File zone : thermal) if (zone.getName().startsWith("thermal_zone")) zones.add(zone);
+        // Some ROMs deny directory listing while the known zone paths still read fine,
+        // so fall back to walking the conventional index range directly.
+        if (zones.isEmpty()) {
+            for (int i = 0; i < 48; i++) {
+                File zone = new File(THERMAL, "thermal_zone" + i);
+                if (new File(zone, "temp").isFile()) zones.add(zone);
+            }
+        }
         File[] hwmon = new File(HWMON).listFiles();
         if (hwmon != null) {
             for (File chip : hwmon) {

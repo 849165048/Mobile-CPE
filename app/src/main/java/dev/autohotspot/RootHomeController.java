@@ -49,7 +49,7 @@ final class RootHomeController {
             boolean active = CPE.equals(effective);
             // A successful framework fallback is sufficient even when the ROM rejects the native role.
             if (active == wanted) error = null;
-            else if (error == null) error = wanted ? "等待系统框架接管桌面" : "系统仍将手机CPE设为默认桌面";
+            else if (error == null) error = wanted ? "等待系统框架接管桌面" : "系统仍将 MCPE 设为默认桌面";
             return lease.put("effective", active).put("native", CPE.equals(nativeHome))
                 .put("error", error == null ? JSONObject.NULL : error);
         });
