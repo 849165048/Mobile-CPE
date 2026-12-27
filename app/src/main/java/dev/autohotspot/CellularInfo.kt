@@ -40,7 +40,7 @@ data class CellularInfo(val subscription: Int = -1, val slot: Int = -1,
             return if (channelsKnown) "当前频段 —" else "当前频段读取中"
         }
         val bandwidth = carrier.downlinkMhz?.let { "$it MHz" }
-        val label = "当前频段 ${carrier.bandLabel}"
+        val label = "当前频段 ${carrier.radio} ${carrier.bandLabel}"
         return if (bandwidth == null) label else "$label · $bandwidth"
     }
 
