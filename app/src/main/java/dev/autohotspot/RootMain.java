@@ -48,9 +48,24 @@ public final class RootMain {
                         case "charge": {
                             JSONObject chargeData = request.optJSONObject("data");
                             if (chargeData == null) chargeData = new JSONObject();
-                            JSONObject charge = "set".equals(chargeData.optString("action", "status"))
-                                ? ChargeControl.setChargingAllowed(chargeData.optBoolean("enabled", true))
-                                : ChargeControl.status();
+                            int stopAt = chargeData.optInt("stopAt", 80);
+                            int resumeAt = chargeData.optInt("resumeAt", 20);
+                            Integer level = chargeData.isNull("level") ? null
+                                : Integer.valueOf(chargeData.optInt("level", -1));
+                            Boolean plugged = chargeData.isNull("plugged") ? null
+                                : Boolean.valueOf(chargeData.optBoolean("plugged", false));
+                            String chargeAction = chargeData.optString("action", "status");
+                            JSONObject charge;
+                            if ("apply".equals(chargeAction)) {
+                                charge = ChargeControl.applyPolicy(
+                                    chargeData.optBoolean("enabled", false),
+                                    level, plugged, stopAt, resumeAt);
+                            } else if ("set".equals(chargeAction)) {
+                                charge = ChargeControl.setChargingAllowed(
+                                    chargeData.optBoolean("enabled", true));
+                            } else {
+                                charge = ChargeControl.status(level, plugged, stopAt, resumeAt);
+                            }
                             reply(new JSONObject().put("ok", true).put("charge", charge));
                             break;
                         }

@@ -7,14 +7,12 @@ data class ComponentCarrier(val rat: Int, val role: Int, val band: Int?, val cha
     val downKhz: Int?, val upKhz: Int?) {
     val radio get() = when (rat) { 13, 19 -> "LTE"; 20 -> "NR"; else -> "未知制式" }
     val bandLabel get() = band?.let { if (rat == 20) "n$it" else if (rat in setOf(13, 19)) "B$it" else "频段 $it" } ?: "频段 —"
+    val downlinkMhz get() = downKhz?.takeIf { it > 0 }?.let { mhz(it) }
     val detail get() = "${if (role == 1) "主载波" else "辅载波"} $radio $bandLabel · ↓${mhz(downKhz)} ↑${mhz(upKhz)} MHz"
     private fun mhz(khz: Int?) = khz?.let { String.format(Locale.ROOT, "%.2f", it / 1000.0).trimEnd('0').trimEnd('.') } ?: "—"
 }
 
-data class Ambr(val downKbps: Long, val upKbps: Long, val kind: String) {
-    val summary get() = "签约 ↓${rate(downKbps)} ↑${rate(upKbps)} M/s"
-    private fun rate(kbps: Long) = String.format(Locale.ROOT, "%.2f", kbps / 8000.0)
-}
+data class Ambr(val downKbps: Long, val upKbps: Long, val kind: String)
 
 /** Only serving physical channels count. Display branding, neighbour cells and LCE are not evidence. */
 data class CellularInfo(val subscription: Int = -1, val slot: Int = -1,
@@ -33,15 +31,19 @@ data class CellularInfo(val subscription: Int = -1, val slot: Int = -1,
             if (isEmpty()) add(if (nr == 1) "NR 1CC" else "LTE 1CC")
         }.joinToString(" + ")
     }
-    val limit get() = ambr?.summary ?: when (ambrStatus) {
-        "UNSUPPORTED" -> if (channelsKnown) "速率上限：基带不支持查询" else "速率上限不支持"
-        "NO_CONTEXT" -> "速率上限：无活跃连接"
-        "NO_AMBR" -> "速率上限：网络未下发"
-        "STALE" -> "速率上限：已过期"
-        "NO_SIM" -> "无可用数据 SIM"
-        "ROOT_UNAVAILABLE", "PAUSED" -> "速率上限：读取暂停"
-        else -> "签约 —"
+    val primaryCarrier: ComponentCarrier?
+        get() = carriers.firstOrNull { it.role == 1 } ?: carriers.firstOrNull()
+
+    val bandLine: String get() {
+        val carrier = primaryCarrier
+        if (carrier == null) {
+            return if (channelsKnown) "当前频段 —" else "当前频段读取中"
+        }
+        val bandwidth = carrier.downlinkMhz?.let { "$it MHz" }
+        return listOf("当前频段", carrier.bandLabel, bandwidth)
+            .filterNotNull().joinToString(" ")
     }
+
     companion object {
         fun parse(raw: JSONObject, now: Long): CellularInfo {
             val sub = raw.optInt("subscription", -1)

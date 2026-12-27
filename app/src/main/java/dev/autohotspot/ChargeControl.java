@@ -1,5 +1,6 @@
 package dev.autohotspot;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -8,152 +9,709 @@ import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
- * Vendor charge-control nodes are not standardized. The helper scans the
- * power_supply class for a writable enable/suspend node, then verifies writes.
- * Input-suspend and charging-enabled use inverted semantics, so the state is
- * normalized to "chargingAllowed" before it leaves the root process.
+ * Vendor charging-control nodes are not standardized. This helper scans the
+ * power_supply class, common vendor battery classes and a shallow device tree
+ * for binary enable/disable nodes, current-limit nodes, standard charge
+ * thresholds and charge behaviour. Every candidate and write error is exposed
+ * to the diagnostics so a "no node" result can be distinguished from a
+ * read-only/SELinux failure.
+ *
+ * The state is normalized to "chargingAllowed" before it leaves root.
  */
 final class ChargeControl {
-    private static final String[] CONTROL_NAMES = {
+    private static final String[] EXTRA_DIRS = {
+        "/sys/class/qcom-battery",
+        "/sys/class/qcom-charger",
+        "/sys/class/charger",
+        "/sys/class/charge_pump",
+        "/sys/class/battery"
+    };
+
+    private static final String[] CONTROL_KEYWORDS = {
         "charging_enabled", "charge_enabled", "charger_enabled",
-        "enable_charging", "charging_enable", "input_suspend"
+        "enable_charging", "charging_enable", "charge_enable", "enable_charge",
+        "chg_enable", "charger_enable", "input_suspend",
+        "charge_disable", "charging_disabled", "disable_charging",
+        "disable_charge", "charge_stop", "stop_charging", "charge_control"
     };
+
+    private static final String[] EXCLUDED_KEYWORDS = {
+        "capacity", "counter", "full", "design", "now", "voltage", "temp",
+        "time", "energy", "resistance", "cycle", "health", "technology",
+        "model", "serial", "status", "online", "present", "type", "scope",
+        "usb_type", "protocol", "max_voltage", "constant_charge", "current_max"
+    };
+
     private static final String[] PREFERRED_DIRS = {
-        "battery", "main", "usb", "dc", "charger", "bms"
+        "battery", "main", "usb", "dc", "charger", "bms", "qcom"
     };
+
+    private enum Kind {
+        ENABLE, DISABLE, LIMIT, CHARGE_LIMIT, CURRENT,
+        THRESHOLD_END, THRESHOLD_START, BEHAVIOR, UNKNOWN
+    }
 
     private static final class Candidate {
         final File file;
-        final boolean suspend;
+        final Kind kind;
+        final boolean activeLow;
+        final boolean writable;
         final int score;
-        Candidate(File file, boolean suspend, int score) {
+        String value;
+
+        Candidate(File file, Kind kind, boolean activeLow, boolean writable, int score, String value) {
             this.file = file;
-            this.suspend = suspend;
+            this.kind = kind;
+            this.activeLow = activeLow;
+            this.writable = writable;
             this.score = score;
+            this.value = value;
+        }
+
+        String mode() {
+            switch (kind) {
+                case THRESHOLD_END: return "charge_control_end_threshold";
+                case THRESHOLD_START: return "charge_control_start_threshold";
+                case BEHAVIOR: return "charge_behaviour";
+                case LIMIT: return "current_limit";
+                case CHARGE_LIMIT: return "charge_control_limit";
+                case CURRENT: return "constant_charge_current";
+                case DISABLE: return activeLow ? "active_low_disable" : "disable";
+                case ENABLE: return activeLow ? "active_low_enable" : "enable";
+                default: return "unknown";
+            }
         }
     }
 
+    private static final class Scan {
+        final List<Candidate> candidates = new ArrayList<>();
+        final JSONArray dirs = new JSONArray();
+        final JSONObject entries = new JSONObject();
+    }
+
     private static String cachedPath;
-    private static boolean cachedSuspend;
+    private static Kind cachedKind;
     private static long revision;
+
+    private static String savedEndPath;
+    private static String savedStartPath;
+    private static String savedBehaviorPath;
+    private static Integer savedEndThreshold;
+    private static Integer savedStartThreshold;
+    private static String savedBehavior;
+
+    private static final int SAFETY_RESUME_AT = 10;
+    private static final int FALLBACK_CHARGE_CURRENT_UA = 1_000_000;
+    private static final File STORE_DIR = new File("/data/adb/mcpe_charge");
+    private static final File ORIG_CURRENT_FILE = new File(STORE_DIR, "orig_ichg");
+    private static final File ORIG_LIMIT_FILE = new File(STORE_DIR, "orig_limit");
+    private static Integer persistedCurrent;
+    private static Integer persistedLimit;
 
     private ChargeControl() { }
 
-    static synchronized JSONObject status() throws JSONException {
-        List<Candidate> candidates = scan();
-        Candidate selected = choose(candidates, cachedPath);
-        JSONObject result = base(candidates);
-        if (selected == null) {
-            return result.put("supported", false)
-                .put("reason", "未找到可写的充电开关节点，厂商可能锁定了充电控制");
+    static synchronized JSONObject status(Integer level, Boolean plugged,
+                                         int stopAt, int resumeAt) throws JSONException {
+        Scan scan = scan();
+        return buildStatus(scan, level, plugged, stopAt, resumeAt, "hold", null);
+    }
+
+    static synchronized JSONObject applyPolicy(boolean enabled, Integer level, Boolean plugged,
+                                              int stopAt, int resumeAt) throws JSONException {
+        Scan scan = scan();
+        JSONArray attempts = new JSONArray();
+        JSONObject result = applyUnisocChargeManager(
+            scan, enabled, level, plugged, stopAt, resumeAt, attempts);
+        if (result == null) {
+            result = applyThreshold(scan, enabled, level, plugged, stopAt, resumeAt, attempts);
         }
-        String value = read(selected.file);
-        Boolean enabled = normalize(value, selected.suspend);
-        result.put("supported", true)
-            .put("path", selected.file.getAbsolutePath())
-            .put("mode", selected.suspend ? "input_suspend" : "charging_enabled")
-            .put("raw", value == null ? JSONObject.NULL : value.trim())
-            .put("revision", revision);
-        if (enabled == null) {
-            result.put("enabled", true).put("paused", false)
-                .put("reason", "充电节点当前值无法识别");
-        } else {
-            result.put("enabled", enabled).put("paused", !enabled);
+        if (result == null) {
+            result = applyBehavior(scan, enabled, level, plugged, stopAt, resumeAt, attempts);
         }
+        if (result == null) {
+            result = applyBinary(scan, enabled, level, plugged, stopAt, resumeAt, attempts);
+        }
+        if (result == null) {
+            result = buildStatus(scan, level, plugged, stopAt, resumeAt,
+                "unsupported", "未找到可写的充电控制节点，厂商可能锁定了充电控制");
+        }
+        result.put("attempts", attempts);
         return result;
     }
 
     static synchronized JSONObject setChargingAllowed(boolean allowed) throws JSONException {
-        List<Candidate> candidates = scan();
-        Candidate preferred = choose(candidates, cachedPath);
-        if (preferred != null) candidates.remove(preferred);
-        if (preferred != null) candidates.add(0, preferred);
+        return applyPolicy(allowed, null, null, 80, 20);
+    }
 
-        String expected = null;
+    /**
+     * Unisoc/Spreadtrum charger-manager on the ZTE 7552N periodically restores
+     * its own policy. The reference module therefore keeps rewriting the
+     * percentage limit and, while high, forces BQ2560x/battery charge current
+     * to zero. The original microamp current is persisted for restore.
+     */
+    private static JSONObject applyUnisocChargeManager(Scan scan, boolean enabled, Integer level,
+                                                      Boolean plugged, int stopAt, int resumeAt,
+                                                      JSONArray attempts) throws JSONException {
+        Candidate limit = first(scan.candidates, Kind.CHARGE_LIMIT);
+        List<Candidate> currentNodes = new ArrayList<>();
+        for (Candidate candidate : scan.candidates) {
+            if (candidate.kind == Kind.CURRENT) currentNodes.add(candidate);
+        }
+        if (limit == null && currentNodes.isEmpty()) return null;
+
+        boolean online = plugged != null && plugged;
+        boolean high = enabled && online && level != null && level >= stopAt;
+        boolean low = level != null
+            && (level <= resumeAt || level <= SAFETY_RESUME_AT);
+        boolean restore = !enabled || low;
+
+        String action;
+        if (!enabled) action = "resume-off";
+        else if (high) action = "pause";
+        else if (low) action = "resume-low";
+        else action = "hold";
+
+        String error = null;
+        if (limit != null && limit.writable) {
+            Integer current = readInt(limit.file);
+            boolean percentLimit = current == null || current <= 100;
+            Integer desired = null;
+            if (restore) {
+                desired = restoreLimit();
+            } else if (online && level != null && level > resumeAt && percentLimit) {
+                // In the hysteresis band the kernel's percentage limit keeps
+                // charging from returning above the upper threshold.
+                desired = stopAt;
+            }
+            if (desired != null && (current == null || current != desired)) {
+                saveLimitOriginal(current, stopAt);
+                String writeError = writeVerified(limit, String.valueOf(desired), attempts);
+                if (writeError != null) error = writeError;
+            }
+        }
+
+        for (Candidate currentNode : currentNodes) {
+            if (!currentNode.writable) continue;
+            Integer current = readInt(currentNode.file);
+            Integer desired = null;
+            if (high) {
+                saveCurrentOriginal(current);
+                desired = 0;
+            } else if (restore || (enabled && online && current != null && current == 0)) {
+                desired = restoreCurrent();
+            }
+            if (desired != null && (current == null || current != desired)) {
+                String writeError = writeVerified(currentNode, String.valueOf(desired), attempts);
+                if (writeError != null && error == null) error = writeError;
+            }
+        }
+
+        if (error != null) {
+            return failure(scan, level, plugged, stopAt, resumeAt,
+                "write-failed", error, attempts);
+        }
+        return buildStatus(scan, level, plugged, stopAt, resumeAt, action, null, attempts);
+    }
+
+    private static JSONObject applyThreshold(Scan scan, boolean enabled, Integer level,
+                                            Boolean plugged, int stopAt, int resumeAt,
+                                            JSONArray attempts) throws JSONException {
+        Candidate end = first(scan.candidates, Kind.THRESHOLD_END);
+        Candidate start = first(scan.candidates, Kind.THRESHOLD_START);
+        if (end == null && start == null) return null;
+
+        String error = null;
+        boolean changed = false;
+        if (end != null && end.writable) {
+            Integer current = readInt(end.file);
+            int desired = enabled ? stopAt : restoreEnd();
+            saveEndOriginal(end, current, stopAt);
+            if (current == null || current != desired) {
+                error = writeVerified(end, String.valueOf(desired), attempts);
+                changed = true;
+                if (error != null) return failure(scan, level, plugged, stopAt, resumeAt,
+                    "write-failed", error, attempts);
+            }
+        }
+        if (start != null && start.writable) {
+            Integer current = readInt(start.file);
+            int desired = enabled ? resumeAt : restoreStart();
+            saveStartOriginal(start, current, resumeAt);
+            if (current == null || current != desired) {
+                String writeError = writeVerified(start, String.valueOf(desired), attempts);
+                changed = true;
+                if (writeError != null) {
+                    error = writeError;
+                    // The end threshold may already have been applied; report the
+                    // partial failure without pretending the whole policy succeeded.
+                    return failure(scan, level, plugged, stopAt, resumeAt,
+                        "write-failed", error, attempts);
+                }
+            }
+        }
+
+        String action = enabled
+            ? (changed ? "configure-threshold" : "hold")
+            : (changed ? "restore-threshold" : "hold");
+        return buildStatus(scan, level, plugged, stopAt, resumeAt, action, error, attempts);
+    }
+
+    private static JSONObject applyBehavior(Scan scan, boolean enabled, Integer level,
+                                            Boolean plugged, int stopAt, int resumeAt,
+                                            JSONArray attempts) throws JSONException {
+        Candidate behavior = first(scan.candidates, Kind.BEHAVIOR);
+        if (behavior == null) return null;
+
+        String current = read(behavior.file);
+        String desired = current;
+        String action = "hold";
+        if (enabled) {
+            boolean high = plugged != null && plugged && level != null && level >= stopAt;
+            boolean low = level != null && level <= resumeAt;
+            if (high) {
+                desired = "inhibit-charge";
+                action = "pause";
+            } else if (low && "inhibit-charge".equals(current)) {
+                desired = restoreBehavior();
+                action = "resume";
+            }
+        } else if ("inhibit-charge".equals(current) || "force-discharge".equals(current)) {
+            desired = restoreBehavior();
+            action = "resume-off";
+        }
+
+        if (desired == null || desired.equals(current)) {
+            return buildStatus(scan, level, plugged, stopAt, resumeAt, action, null, attempts);
+        }
+        saveBehaviorOriginal(behavior, current);
+        String error = writeVerified(behavior, desired, attempts);
+        if (error != null) {
+            return failure(scan, level, plugged, stopAt, resumeAt, "write-failed", error, attempts);
+        }
+        return buildStatus(scan, level, plugged, stopAt, resumeAt, action, null, attempts);
+    }
+
+    private static JSONObject applyBinary(Scan scan, boolean enabled, Integer level,
+                                         Boolean plugged, int stopAt, int resumeAt,
+                                         JSONArray attempts) throws JSONException {
+        Candidate selected = choose(scan.candidates, cachedPath);
+        if (selected == null || selected.kind == Kind.LIMIT
+            || selected.kind == Kind.CURRENT || selected.kind == Kind.CHARGE_LIMIT
+            || selected.kind == Kind.UNKNOWN
+            || selected.kind == Kind.THRESHOLD_END || selected.kind == Kind.THRESHOLD_START
+            || selected.kind == Kind.BEHAVIOR) {
+            return null;
+        }
+
+        Boolean currentAllowed = normalize(selected.value, selected);
+        boolean targetAllowed;
+        String action;
+        if (!enabled) {
+            targetAllowed = true;
+            action = currentAllowed != null && !currentAllowed ? "resume-off" : "hold";
+        } else if (level == null || plugged == null || !plugged) {
+            // Do not guess from a percentage when the charger is absent or unknown.
+            targetAllowed = currentAllowed == null ? true : currentAllowed;
+            action = "hold";
+        } else if (level >= stopAt) {
+            targetAllowed = false;
+            action = currentAllowed == null || currentAllowed ? "pause" : "hold";
+        } else if (level <= resumeAt) {
+            targetAllowed = true;
+            action = currentAllowed != null && !currentAllowed ? "resume-low" : "hold";
+        } else {
+            targetAllowed = currentAllowed == null ? true : currentAllowed;
+            action = "hold";
+        }
+
+        if (action.equals("hold") || targetAllowed == currentAllowed) {
+            return buildStatus(scan, level, plugged, stopAt, resumeAt, action, null, attempts);
+        }
+
         String lastError = "充电节点写入失败";
-        for (Candidate candidate : candidates) {
-            String writeValue = candidate.suspend ? (allowed ? "0" : "1") : (allowed ? "1" : "0");
-            try (FileOutputStream out = new FileOutputStream(candidate.file)) {
-                out.write(writeValue.getBytes(StandardCharsets.US_ASCII));
-                out.flush();
-            } catch (Exception error) {
-                lastError = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+        boolean wrote = false;
+        for (Candidate candidate : scan.candidates) {
+            if (candidate.kind == Kind.LIMIT || candidate.kind == Kind.CURRENT
+                || candidate.kind == Kind.CHARGE_LIMIT
+                || candidate.kind == Kind.THRESHOLD_END
+                || candidate.kind == Kind.THRESHOLD_START
+                || candidate.kind == Kind.BEHAVIOR) {
                 continue;
             }
-            String verified = read(candidate.file);
-            if (verified != null && !verified.trim().equals(writeValue)) {
-                // Some drivers expose a cached value and update asynchronously.
-                // A write exception is still the stronger failure signal.
-                if (verified.trim().isEmpty()) continue;
+            if (!candidate.writable) continue;
+            String value = candidate.activeLow
+                ? (targetAllowed ? "0" : "1")
+                : (targetAllowed ? "1" : "0");
+            String error = writeVerified(candidate, value, attempts);
+            if (error == null) {
+                cachedPath = candidate.file.getAbsolutePath();
+                cachedKind = candidate.kind;
+                revision++;
+                wrote = true;
+                break;
             }
-            cachedPath = candidate.file.getAbsolutePath();
-            cachedSuspend = candidate.suspend;
-            revision++;
-            JSONObject result = status();
-            result.put("ok", true).put("applied", true).put("requestedAllowed", allowed);
-            return result;
+            lastError = error;
         }
 
-        JSONObject result = base(candidates);
-        result.put("supported", false).put("applied", false)
-            .put("requestedAllowed", allowed).put("reason", lastError);
-        return result;
-    }
-
-    private static JSONObject base(List<Candidate> candidates) throws JSONException {
-        int writable = 0;
-        for (Candidate candidate : candidates) if (candidate.file.canWrite()) writable++;
-        return new JSONObject()
-            .put("ok", true)
-            .put("scanned", candidates.size())
-            .put("writable", writable)
-            .put("revision", revision);
-    }
-
-    private static List<Candidate> scan() {
-        List<Candidate> result = new ArrayList<>();
-        File root = new File("/sys/class/power_supply");
-        File[] supplies = root.listFiles();
-        if (supplies == null) {
-            for (String name : new String[]{"battery", "usb", "main", "dc"}) {
-                File dir = new File(root, name);
-                if (dir.isDirectory()) supplies = append(supplies, dir);
-            }
+        if (!wrote) {
+            return failure(scan, level, plugged, stopAt, resumeAt,
+                "write-failed", lastError, attempts);
         }
-        if (supplies == null) return result;
+        return buildStatus(scan, level, plugged, stopAt, resumeAt, action, null, attempts);
+    }
 
-        for (File supply : supplies) {
-            if (!supply.isDirectory()) continue;
-            String dirName = supply.getName().toLowerCase();
-            int dirScore = 0;
-            for (int i = 0; i < PREFERRED_DIRS.length; i++) {
-                if (dirName.contains(PREFERRED_DIRS[i])) {
-                    dirScore = PREFERRED_DIRS.length - i;
+    private static JSONObject buildStatus(Scan scan, Integer level, Boolean plugged,
+                                         int stopAt, int resumeAt, String action,
+                                         String writeError) throws JSONException {
+        return buildStatus(scan, level, plugged, stopAt, resumeAt, action, writeError, null);
+    }
+
+    private static JSONObject buildStatus(Scan scan, Integer level, Boolean plugged,
+                                         int stopAt, int resumeAt, String action,
+                                         String writeError, JSONArray attempts) throws JSONException {
+        Candidate end = first(scan.candidates, Kind.THRESHOLD_END);
+        Candidate start = first(scan.candidates, Kind.THRESHOLD_START);
+        Candidate behavior = first(scan.candidates, Kind.BEHAVIOR);
+        Candidate selected = choose(scan.candidates, cachedPath);
+        if (selected == null) {
+            for (Candidate candidate : scan.candidates) {
+                if (candidate.writable && candidate.kind != Kind.LIMIT) {
+                    selected = candidate;
                     break;
                 }
             }
-            for (String name : CONTROL_NAMES) {
-                File node = new File(supply, name);
-                if (!node.isFile() || !node.canWrite()) continue;
-                boolean suspend = "input_suspend".equals(name);
-                int nameScore = switch (name) {
-                    case "charging_enabled" -> 20;
-                    case "charge_enabled" -> 17;
-                    case "charger_enabled" -> 13;
-                    case "enable_charging" -> 11;
-                    case "charging_enable" -> 9;
-                    default -> 7;
-                };
-                String current = read(node);
-                int valueScore = normalize(current, suspend) == null ? 0 : 4;
-                result.add(new Candidate(node, suspend, dirScore * 2 + nameScore + valueScore));
+        }
+
+        JSONObject result = base(scan);
+        result.put("uid", android.os.Process.myUid())
+            .put("selinux", read("/proc/self/attr/current"))
+            .put("enforcing", read("/sys/fs/selinux/enforce"))
+            .put("action", action)
+            .put("stopThreshold", end == null || readInt(end.file) == null
+                ? JSONObject.NULL : readInt(end.file))
+            .put("resumeThreshold", start == null || readInt(start.file) == null
+                ? JSONObject.NULL : readInt(start.file));
+
+        if (attempts != null) result.put("attempts", attempts);
+
+        if (end != null) {
+            Integer endValue = readInt(end.file);
+            Integer startValue = start == null ? null : readInt(start.file);
+            String batteryStatus = readBatteryStatus(end);
+            boolean configured = endValue != null && endValue > 0 && endValue <= stopAt + 2;
+            boolean allowed = inferAllowed(level, plugged, endValue, startValue, batteryStatus);
+            boolean thresholdWritable = (end != null && end.writable)
+                || (start != null && start.writable);
+            result.put("mode", "threshold")
+                .put("path", end != null ? end.file.getAbsolutePath()
+                    : start == null ? JSONObject.NULL : start.file.getAbsolutePath())
+                .put("batteryStatus", batteryStatus == null ? JSONObject.NULL : batteryStatus)
+                .put("configured", configured)
+                .put("protectionActive", configured && !allowed)
+                .put("supported", thresholdWritable)
+                .put("enabled", allowed)
+                .put("paused", !allowed)
+                .put("revision", revision);
+            if (!thresholdWritable) {
+                result.put("reason", "找到充电阈值节点，但 root 写入被拒绝（SELinux 或厂商只读保护）");
+            } else if (writeError != null) {
+                result.put("reason", writeError);
+            }
+            return result;
+        }
+
+        if (behavior != null) {
+            String value = read(behavior.file);
+            boolean allowed = !"inhibit-charge".equalsIgnoreCase(value)
+                && !"force-discharge".equalsIgnoreCase(value);
+            result.put("mode", "charge_behaviour")
+                .put("path", behavior.file.getAbsolutePath())
+                .put("raw", value == null ? JSONObject.NULL : value)
+                .put("configured", "inhibit-charge".equalsIgnoreCase(value))
+                .put("protectionActive", !allowed)
+                .put("supported", behavior.writable)
+                .put("enabled", allowed)
+                .put("paused", !allowed)
+                .put("revision", revision);
+            if (!behavior.writable) {
+                result.put("reason", "找到 charge_behaviour 节点，但 root 写入被拒绝");
+            } else if (writeError != null) {
+                result.put("reason", writeError);
+            }
+            return result;
+        }
+
+        if (selected == null) {
+            boolean hasNode = !scan.candidates.isEmpty();
+            result.put("supported", false)
+                .put("enabled", true)
+                .put("paused", false)
+                .put("revision", revision)
+                .put("reason", hasNode
+                    ? "找到充电相关节点，但没有可写的充电开关或阈值节点"
+                    : "未在常见电源节点中找到充电控制文件，厂商可能使用私有充电服务");
+            return result;
+        }
+
+        String value = read(selected.file);
+        Integer numericValue = readInt(selected.file);
+        Boolean allowed = normalize(value, selected);
+        boolean writableControl = selected.writable && selected.kind != Kind.LIMIT
+            && selected.kind != Kind.UNKNOWN;
+        boolean percentChargeLimit = selected.kind == Kind.CHARGE_LIMIT
+            && numericValue != null && numericValue >= 0 && numericValue <= 100;
+        boolean configured = Boolean.FALSE.equals(allowed)
+            || (percentChargeLimit && numericValue != null
+                && numericValue >= Math.max(1, stopAt - 2));
+        result.put("mode", selected.mode())
+            .put("path", selected.file.getAbsolutePath())
+            .put("raw", value == null ? JSONObject.NULL : value.trim())
+            .put("configured", configured)
+            .put("protectionActive", Boolean.FALSE.equals(allowed))
+            .put("supported", writableControl)
+            .put("enabled", allowed == null ? true : allowed)
+            .put("paused", allowed == null ? false : !allowed)
+            .put("revision", revision);
+        if (!selected.writable) {
+            result.put("reason", "找到充电节点，但 root 写入被拒绝（SELinux、文件权限或厂商只读保护）");
+        } else if (selected.kind == Kind.LIMIT) {
+            result.put("reason", "仅找到电流限制节点；为避免写入未知单位或最小值，暂未自动控制");
+        } else if (writeError != null) {
+            result.put("reason", writeError);
+        }
+        return result;
+    }
+
+    private static JSONObject failure(Scan scan, Integer level, Boolean plugged,
+                                     int stopAt, int resumeAt, String action,
+                                     String error, JSONArray attempts) throws JSONException {
+        JSONObject result = buildStatus(scan, level, plugged, stopAt, resumeAt,
+            action, error, attempts);
+        result.put("supported", false).put("applied", false);
+        if (!result.has("reason") || result.optString("reason").isEmpty()) {
+            result.put("reason", error);
+        }
+        return result;
+    }
+
+    private static boolean inferAllowed(Integer level, Boolean plugged, Integer end,
+                                        Integer start, String batteryStatus) {
+        if (plugged == null || !plugged || level == null || end == null) return true;
+        if (end >= 1 && end <= 100 && level >= end) return false;
+        if (start != null && start >= 0 && start <= 100 && level <= start) return true;
+        if (batteryStatus != null) {
+            String status = batteryStatus.toLowerCase(Locale.ROOT);
+            if (status.contains("not charging") || status.contains("discharging")) return false;
+        }
+        return true;
+    }
+
+    private static String readBatteryStatus(Candidate candidate) {
+        File parent = candidate.file.getParentFile();
+        if (parent == null) return null;
+        return read(new File(parent, "status"));
+    }
+
+    private static JSONObject base(Scan scan) throws JSONException {
+        int writable = 0;
+        JSONArray candidates = new JSONArray();
+        for (Candidate candidate : scan.candidates) {
+            if (candidate.writable) writable++;
+            JSONObject item = new JSONObject();
+            item.put("path", candidate.file.getAbsolutePath())
+                .put("mode", candidate.mode())
+                .put("kind", candidate.kind.name().toLowerCase(Locale.ROOT))
+                .put("writable", candidate.writable)
+                .put("score", candidate.score)
+                .put("value", candidate.value == null ? JSONObject.NULL : candidate.value.trim());
+            candidates.put(item);
+        }
+        return new JSONObject()
+            .put("ok", true)
+            .put("scanned", scan.candidates.size())
+            .put("writable", writable)
+            .put("powerSupplies", scan.dirs)
+            .put("entries", scan.entries)
+            .put("candidates", candidates)
+            .put("revision", revision);
+    }
+
+    private static Scan scan() throws JSONException {
+        Scan scan = new Scan();
+        Set<String> visited = new HashSet<>();
+        List<File> roots = new ArrayList<>();
+
+        File powerSupply = new File("/sys/class/power_supply");
+        File[] supplies = powerSupply.listFiles();
+        if (supplies != null) {
+            for (File supply : supplies) {
+                if (supply.isDirectory()) {
+                    scan.dirs.put(supply.getName());
+                    roots.add(supply);
+                }
+            }
+        } else {
+            for (String name : new String[]{"battery", "usb", "main", "dc"}) {
+                File dir = new File(powerSupply, name);
+                if (dir.isDirectory()) {
+                    scan.dirs.put(name);
+                    roots.add(dir);
+                }
             }
         }
-        result.sort(Comparator.comparingInt((Candidate c) -> c.score).reversed());
-        return result;
+        for (String extra : EXTRA_DIRS) {
+            File dir = new File(extra);
+            if (dir.isDirectory()) {
+                scan.dirs.put(dir.getName());
+                roots.add(dir);
+            }
+        }
+
+        for (File root : roots) {
+            walk(root, 2, scan, visited);
+        }
+        scan.candidates.sort(Comparator.comparingInt((Candidate c) -> c.score).reversed());
+        return scan;
+    }
+
+    private static void walk(File dir, int depth, Scan scan, Set<String> visited) {
+        if (dir == null || !dir.isDirectory() || depth < 0) return;
+        String canonical;
+        try {
+            canonical = dir.getCanonicalPath();
+        } catch (Exception ignored) {
+            canonical = dir.getAbsolutePath();
+        }
+        if (!visited.add(canonical)) return;
+
+        File[] children = dir.listFiles();
+        if (children == null) return;
+
+        if (depth >= 1 && scan.entries.length() < 96) {
+            JSONArray names = new JSONArray();
+            int count = 0;
+            for (File child : children) {
+                if (count++ >= 160) break;
+                names.put(child.getName());
+            }
+            try {
+                scan.entries.put(canonical, names);
+            } catch (JSONException ignored) {
+                // Diagnostics must not break charging control.
+            }
+        }
+
+        for (File child : children) {
+            if (child.isDirectory()) {
+                walk(child, depth - 1, scan, visited);
+            } else if (child.isFile() && isControlName(child.getName())) {
+                String name = child.getName().toLowerCase(Locale.ROOT);
+                Kind kind = kindOf(name);
+                String value = read(child);
+                boolean activeLow = kind == Kind.DISABLE;
+                boolean writable = child.canWrite();
+                int dirScore = 0;
+                String parent = child.getParentFile() == null ? ""
+                    : child.getParentFile().getName().toLowerCase(Locale.ROOT);
+                for (int i = 0; i < PREFERRED_DIRS.length; i++) {
+                    if (parent.contains(PREFERRED_DIRS[i])) {
+                        dirScore = PREFERRED_DIRS.length - i;
+                        break;
+                    }
+                }
+                int kindScore;
+                switch (kind) {
+                    case THRESHOLD_END:
+                    case THRESHOLD_START:
+                    case BEHAVIOR: kindScore = 22; break;
+                    case CHARGE_LIMIT:
+                    case CURRENT: kindScore = 24; break;
+                    case ENABLE:
+                    case DISABLE: kindScore = 18; break;
+                    case LIMIT: kindScore = 8; break;
+                    default: kindScore = 4; break;
+                }
+                int valueScore = normalize(value, kind, activeLow) == null ? 0 : 4;
+                int score = dirScore * 2 + kindScore + valueScore + (writable ? 10 : 0);
+                scan.candidates.add(new Candidate(child, kind, activeLow, writable, score, value));
+            }
+        }
+    }
+
+    private static boolean isControlName(String raw) {
+        String name = raw.toLowerCase(Locale.ROOT);
+        if (isThreshold(name) || isBehavior(name) || isLimit(name)
+            || isChargeLimit(name) || isCurrentOverride(name)) {
+            return true;
+        }
+        if (name.contains("current") && !name.contains("limit")) return false;
+        for (String excluded : EXCLUDED_KEYWORDS) {
+            if (name.contains(excluded)) return false;
+        }
+        for (String keyword : CONTROL_KEYWORDS) {
+            if (name.contains(keyword)) return true;
+        }
+        return name.contains("charge") && (name.contains("enable") || name.contains("disable")
+            || name.contains("suspend") || name.contains("stop") || name.contains("limit"));
+    }
+
+    private static boolean isThreshold(String name) {
+        return name.contains("end_threshold") || name.contains("stop_threshold")
+            || name.contains("start_threshold");
+    }
+
+    private static boolean isBehavior(String name) {
+        return name.contains("charge_behaviour") || name.contains("charge_behavior");
+    }
+
+    private static boolean isLimit(String name) {
+        return name.contains("current_limit")
+            || (name.contains("current") && name.contains("limit"));
+    }
+
+    private static boolean isChargeLimit(String name) {
+        return name.contains("charge_control_limit")
+            || name.contains("charge_limit")
+            || name.contains("battery_limit");
+    }
+
+    private static boolean isCurrentOverride(String name) {
+        return name.equals("constant_charge_current")
+            || name.contains("constant_charge_current")
+            || name.equals("charge_current");
+    }
+
+    private static Kind kindOf(String name) {
+        if (name.contains("end_threshold") || name.contains("stop_threshold")) {
+            return Kind.THRESHOLD_END;
+        }
+        if (name.contains("start_threshold")) return Kind.THRESHOLD_START;
+        if (isBehavior(name)) return Kind.BEHAVIOR;
+        if (isCurrentOverride(name)) return Kind.CURRENT;
+        if (isChargeLimit(name)) return Kind.CHARGE_LIMIT;
+        if (isLimit(name)) return Kind.LIMIT;
+        if (name.contains("suspend") || name.contains("disable") || name.contains("stop")
+            || name.endsWith("_off") || name.contains("charge_off")) {
+            return Kind.DISABLE;
+        }
+        if (name.contains("enable")) return Kind.ENABLE;
+        return Kind.UNKNOWN;
+    }
+
+    private static Candidate first(List<Candidate> candidates, Kind kind) {
+        for (Candidate candidate : candidates) {
+            if (candidate.kind == kind && candidate.writable) return candidate;
+        }
+        for (Candidate candidate : candidates) {
+            if (candidate.kind == kind) return candidate;
+        }
+        return null;
     }
 
     private static Candidate choose(List<Candidate> candidates, String path) {
@@ -165,21 +723,214 @@ final class ChargeControl {
         return candidates.isEmpty() ? null : candidates.get(0);
     }
 
-    private static Boolean normalize(String raw, boolean suspend) {
+    private static Boolean normalize(String raw, Candidate candidate) {
+        return normalize(raw, candidate.kind, candidate.activeLow);
+    }
+
+    private static Boolean normalize(String raw, Kind kind, boolean activeLow) {
         if (raw == null) return null;
-        String value = raw.trim().toLowerCase();
-        Boolean numeric = switch (value) {
-            case "1", "enable", "enabled", "on", "true" -> Boolean.TRUE;
-            case "0", "disable", "disabled", "off", "false" -> Boolean.FALSE;
-            default -> null;
-        };
-        if (numeric == null) return null;
-        return suspend ? !numeric : numeric;
+        String value = raw.trim().toLowerCase(Locale.ROOT);
+        Boolean numeric;
+        switch (value) {
+            case "1":
+            case "enable":
+            case "enabled":
+            case "on":
+            case "true":
+                numeric = Boolean.TRUE;
+                break;
+            case "0":
+            case "disable":
+            case "disabled":
+            case "off":
+            case "false":
+                numeric = Boolean.FALSE;
+                break;
+            default:
+                numeric = null;
+                break;
+        }
+        if (numeric != null) {
+            if (activeLow) return !numeric;
+            return numeric;
+        }
+        if (kind == Kind.BEHAVIOR) {
+            if (value.contains("inhibit") || value.contains("force-discharge")) return Boolean.FALSE;
+            if (value.equals("auto") || value.contains("normal")) return Boolean.TRUE;
+        }
+        if (kind == Kind.THRESHOLD_END || kind == Kind.THRESHOLD_START
+            || kind == Kind.LIMIT || kind == Kind.CHARGE_LIMIT
+            || kind == Kind.CURRENT) {
+            Integer number = readInt(raw);
+            if (number == null) return null;
+            return number > 0;
+        }
+        return null;
+    }
+
+    private static Integer readInt(File file) {
+        String raw = read(file);
+        if (raw == null) return null;
+        try {
+            return Integer.valueOf(raw.trim());
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static void saveCurrentOriginal(Integer current) {
+        if (current == null || current <= 100_000) return;
+        if (persistedCurrent != null && persistedCurrent > 0) return;
+        Integer stored = loadPositive(ORIG_CURRENT_FILE);
+        if (stored != null) {
+            persistedCurrent = stored;
+            return;
+        }
+        persistedCurrent = current;
+        writeStored(ORIG_CURRENT_FILE, current);
+    }
+
+    private static void saveLimitOriginal(Integer current, int highThreshold) {
+        if (current == null || current == highThreshold) return;
+        if (persistedLimit != null) return;
+        Integer stored = loadInteger(ORIG_LIMIT_FILE);
+        if (stored != null) {
+            persistedLimit = stored;
+            return;
+        }
+        persistedLimit = current;
+        writeStored(ORIG_LIMIT_FILE, current);
+    }
+
+    private static int restoreCurrent() {
+        if (persistedCurrent == null) {
+            persistedCurrent = loadPositive(ORIG_CURRENT_FILE);
+        }
+        return persistedCurrent == null ? FALLBACK_CHARGE_CURRENT_UA : persistedCurrent;
+    }
+
+    private static int restoreLimit() {
+        if (persistedLimit == null) {
+            persistedLimit = loadInteger(ORIG_LIMIT_FILE);
+        }
+        return persistedLimit == null ? 0 : persistedLimit;
+    }
+
+    private static Integer loadPositive(File file) {
+        Integer value = loadInteger(file);
+        return value != null && value > 0 ? value : null;
+    }
+
+    private static Integer loadInteger(File file) {
+        if (file == null || !file.isFile()) return null;
+        String raw = read(file);
+        if (raw == null) return null;
+        try {
+            return Integer.valueOf(raw.trim());
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static void writeStored(File file, int value) {
+        try {
+            if (!STORE_DIR.exists() && !STORE_DIR.mkdirs()) return;
+            try (java.io.FileWriter writer = new java.io.FileWriter(file, false)) {
+                writer.write(String.valueOf(value));
+            }
+        } catch (Exception ignored) {
+            // The in-memory fallback still allows this run to restore charging.
+        }
+    }
+
+    private static String writeVerified(Candidate candidate, String expected,
+                                        JSONArray attempts) throws JSONException {
+        String error = null;
+        try (FileOutputStream out = new FileOutputStream(candidate.file)) {
+            out.write(expected.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+        } catch (Exception writeError) {
+            error = writeError.getMessage() == null
+                ? writeError.getClass().getSimpleName() : writeError.getMessage();
+        }
+
+        String actual = error == null ? read(candidate.file) : null;
+        if (error == null) {
+            if (actual == null) {
+                error = "写入后无法回读节点";
+            } else if (isNumeric(expected) && isNumeric(actual.trim())) {
+                int requested = Integer.parseInt(expected.trim());
+                int readback = Integer.parseInt(actual.trim());
+                if (Math.abs(requested - readback) > 2) {
+                    error = "写入后回读值不一致：" + actual.trim();
+                }
+            } else if (!actual.trim().equalsIgnoreCase(expected.trim())) {
+                error = "写入后回读值不一致：" + actual.trim();
+            }
+        }
+
+        JSONObject attempt = new JSONObject();
+        attempt.put("path", candidate.file.getAbsolutePath())
+            .put("kind", candidate.kind.name().toLowerCase(Locale.ROOT))
+            .put("requested", expected)
+            .put("actual", actual == null ? JSONObject.NULL : actual.trim())
+            .put("error", error == null ? JSONObject.NULL : error);
+        attempts.put(attempt);
+        if (error == null) {
+            cachedPath = candidate.file.getAbsolutePath();
+            cachedKind = candidate.kind;
+            revision++;
+        }
+        return error;
+    }
+
+    private static boolean isNumeric(String value) {
+        if (value == null) return false;
+        try {
+            Integer.parseInt(value.trim());
+            return true;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    private static void saveEndOriginal(Candidate candidate, Integer current, int stopAt) {
+        if (!candidate.file.getAbsolutePath().equals(savedEndPath)) {
+            savedEndPath = candidate.file.getAbsolutePath();
+            savedEndThreshold = current != null && current != stopAt ? current : null;
+        }
+    }
+
+    private static void saveStartOriginal(Candidate candidate, Integer current, int resumeAt) {
+        if (!candidate.file.getAbsolutePath().equals(savedStartPath)) {
+            savedStartPath = candidate.file.getAbsolutePath();
+            savedStartThreshold = current != null && current != resumeAt ? current : null;
+        }
+    }
+
+    private static void saveBehaviorOriginal(Candidate candidate, String current) {
+        if (!candidate.file.getAbsolutePath().equals(savedBehaviorPath)) {
+            savedBehaviorPath = candidate.file.getAbsolutePath();
+            savedBehavior = current;
+        }
+    }
+
+    private static int restoreEnd() {
+        return savedEndThreshold == null ? 100 : savedEndThreshold;
+    }
+
+    private static int restoreStart() {
+        return savedStartThreshold == null ? 0 : savedStartThreshold;
+    }
+
+    private static String restoreBehavior() {
+        return savedBehavior == null || savedBehavior.trim().isEmpty()
+            ? "auto" : savedBehavior.trim();
     }
 
     private static String read(File file) {
         try {
-            byte[] buffer = new byte[64];
+            byte[] buffer = new byte[128];
             try (var input = new java.io.FileInputStream(file)) {
                 int count = input.read(buffer);
                 return count <= 0 ? "" : new String(buffer, 0, count, StandardCharsets.UTF_8);
@@ -187,13 +938,5 @@ final class ChargeControl {
         } catch (Exception ignored) {
             return null;
         }
-    }
-
-    private static File[] append(File[] first, File extra) {
-        if (first == null) return new File[]{extra};
-        File[] next = new File[first.length + 1];
-        System.arraycopy(first, 0, next, 0, first.length);
-        next[first.length] = extra;
-        return next;
     }
 }

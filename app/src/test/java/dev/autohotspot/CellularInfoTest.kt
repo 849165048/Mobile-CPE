@@ -45,11 +45,10 @@ class CellularInfoTest {
         assertTrue(value.carriers.isEmpty())
         assertEquals("CA —", CellularInfo.parse(JSONObject().put("subscription", -1), 100000).aggregation)
     }
-    @Test fun convertsKbitToDecimalMegabytesAndRetainsTheAmbrKind() {
+    @Test fun retainsTheAmbrKindWithoutDisplayingSubscriptionRate() {
         val info = JSONObject().put("subscription", 7).put("observed", 100000).put("downKbps", 1000000)
             .put("upKbps", 100000).put("kind", "Session-AMBR")
         val value = CellularInfo.parse(radio().put("ambr", info), 100001)
-        assertEquals("签约 ↓125.00 ↑12.50 M/s", value.limit)
         assertEquals("Session-AMBR", value.ambr?.kind)
     }
     @Test fun staleWrongSimFutureAndUnrecognisedRatesAreRejected() {
@@ -64,5 +63,6 @@ class CellularInfoTest {
     @Test fun bandwidthSentinelsAreUnknownAndRealValuesUseMhz() {
         val value = CellularInfo.parse(radio(carrier(20, 78, 640000, 1).put("downKhz", 100000).put("upKhz", Int.MAX_VALUE)), 100000)
         assertEquals("主载波 NR n78 · ↓100 ↑— MHz", value.carriers.single().detail)
+        assertEquals("当前频段 NR n78 · 100 MHz", value.bandLine)
     }
 }

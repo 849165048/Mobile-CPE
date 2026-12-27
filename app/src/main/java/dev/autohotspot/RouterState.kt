@@ -25,7 +25,12 @@ data class ChargeControlState(
     val level: Int? = null,
     val reason: String? = null,
     val path: String? = null,
-    val revision: Long = 0
+    val revision: Long = 0,
+    val mode: String? = null,
+    val batteryStatus: String? = null,
+    val stopThreshold: Int? = null,
+    val resumeThreshold: Int? = null,
+    val configured: Boolean = false
 )
 
 data class RouterState(

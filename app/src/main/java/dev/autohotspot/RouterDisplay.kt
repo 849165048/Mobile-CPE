@@ -103,7 +103,7 @@ private val DisplayConnected = Color(0xFF64DC94)
                         state.batteryCharging || state.estimateCharging || (state.batteryCurrentMa ?: 0) > 0)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(state.cellular.aggregation, fontSize = 12.sp, color = DisplayMuted)
-                        Text(state.cellular.limit, fontSize = 12.sp, color = DisplayMuted)
+                        Text(state.cellular.bandLine, fontSize = 12.sp, color = DisplayMuted)
                     }
                 }
                 HorizontalDivider(color = DisplayRule)
