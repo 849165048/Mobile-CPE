@@ -29,6 +29,15 @@ android {
     }
     packaging { resources { merges += "META-INF/xposed/*" } }
 }
+
+tasks.withType<Test>().configureEach {
+    testLogging {
+        events("FAILED", "STANDARD_OUT", "STANDARD_ERROR")
+        showStandardStreams = true
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
+
 dependencies {
     implementation("androidx.activity:activity-compose:1.12.3")
     implementation("androidx.compose.material3:material3:1.4.0")
