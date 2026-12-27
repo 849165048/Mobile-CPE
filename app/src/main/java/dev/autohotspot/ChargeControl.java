@@ -582,7 +582,7 @@ final class ChargeControl {
                 .put("value", candidate.value == null ? JSONObject.NULL : candidate.value.trim());
             candidates.put(item);
         }
-        return new JSONObject()
+        JSONObject result = new JSONObject()
             .put("ok", true)
             .put("scanned", scan.candidates.size())
             .put("writable", writable)
@@ -590,6 +590,29 @@ final class ChargeControl {
             .put("entries", scan.entries)
             .put("candidates", candidates)
             .put("revision", revision);
+        JSONObject telemetry = new JSONObject();
+        File battery = new File("/sys/class/power_supply/battery");
+        String[] batteryKeys = {
+            "status", "capacity", "current_now", "current_avg", "voltage_now",
+            "voltage_avg", "online", "charge_type", "health", "temp"
+        };
+        for (String key : batteryKeys) {
+            String value = read(new File(battery, key));
+            telemetry.put(key, value == null ? JSONObject.NULL : value.trim());
+        }
+        for (String supply : new String[]{"ac", "usb", "bq2560x_charger", "interface"}) {
+            File dir = new File("/sys/class/power_supply", supply);
+            String online = read(new File(dir, "online"));
+            String status = read(new File(dir, "status"));
+            if (online != null || status != null) {
+                JSONObject supplyState = new JSONObject();
+                if (online != null) supplyState.put("online", online.trim());
+                if (status != null) supplyState.put("status", status.trim());
+                telemetry.put(supply, supplyState);
+            }
+        }
+        result.put("batteryTelemetry", telemetry);
+        return result;
     }
 
     private static Scan scan() throws JSONException {
@@ -858,7 +881,7 @@ final class ChargeControl {
     }
 
     private static void saveLimitOriginal(Integer current, int highThreshold) {
-        if (current == null || current == highThreshold) return;
+        if (current == null || current == highThreshold || current == 0) return;
         if (persistedLimit != null) return;
         Integer stored = loadInteger(ORIG_LIMIT_FILE);
         if (stored != null) {
@@ -884,10 +907,17 @@ final class ChargeControl {
     }
 
     private static int restoreLimit() {
-        // The ZTE charger-manager treats 0 as "no active limit". Preserving the
-        // microamp ceiling here would restore a vendor-specific current cap
-        // instead of returning to the normal charging policy.
-        return 0;
+        // ZTE/Unisoc exposes this node in microamps and its charger-manager can
+        // keep a zero input/current gate after the high-SOC policy runs. A true
+        // percentage threshold node is handled by the dedicated threshold path;
+        // for this current-limit node, zero is not a reliable "unlimited" value.
+        if (persistedLimit != null && persistedLimit > 100) return persistedLimit;
+        Integer stored = loadInteger(ORIG_LIMIT_FILE);
+        if (stored != null && stored > 100) {
+            persistedLimit = stored;
+            return stored;
+        }
+        return FALLBACK_INPUT_CURRENT_UA;
     }
 
     private static Integer loadPositive(File file) {
