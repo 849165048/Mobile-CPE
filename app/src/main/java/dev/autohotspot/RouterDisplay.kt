@@ -155,8 +155,11 @@ private val DisplayConnected = Color(0xFF64DC94)
                     }
                     val chargeChecked = options.chargeLimitEnabled && state.charge.supported != false
                     val chargePaused = state.charge.paused && state.batteryCharging
+                    val chargeIneffective = chargeChecked
+                        && state.charge.controlEffective == false
+                        && state.batteryCharging
                     val chargeTint = when {
-                        chargePaused -> Color(0xFFFFC46B)
+                        chargePaused || chargeIneffective -> Color(0xFFFFC46B)
                         chargeChecked -> DisplayConnected
                         else -> Color.White
                     }
@@ -164,6 +167,7 @@ private val DisplayConnected = Color(0xFF64DC94)
                         !chargeChecked -> "未开启"
                         state.charge.supported == false -> "当前机型不支持"
                         chargePaused -> "已暂停充电"
+                        chargeChecked && state.charge.controlEffective == false && state.batteryCharging -> "停充未生效"
                         state.batteryCharging -> "充电中"
                         else -> "待机"
                     }

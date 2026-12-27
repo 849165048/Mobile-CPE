@@ -90,6 +90,9 @@ internal class ChargeMonitor(context: Context) : AutoCloseable {
         val mode = reply.optString("mode").ifEmpty { null }
         val batteryStatus = reply.optString("batteryStatus").ifEmpty { null }
         val configured = reply.optBoolean("configured", false)
+        val controlEffective = if (reply.has("controlEffective")) {
+            reply.optBoolean("controlEffective")
+        } else null
         val stopThreshold = nullableInt(reply, "stopThreshold")
         val resumeThreshold = nullableInt(reply, "resumeThreshold")
 
@@ -106,7 +109,8 @@ internal class ChargeMonitor(context: Context) : AutoCloseable {
             batteryStatus = batteryStatus,
             stopThreshold = stopThreshold,
             resumeThreshold = resumeThreshold,
-            configured = configured
+            configured = configured,
+            controlEffective = controlEffective
         )
 
         val stateChanged = lastPublished != next
@@ -128,6 +132,7 @@ internal class ChargeMonitor(context: Context) : AutoCloseable {
                 put("allowed", next.chargingAllowed)
                 put("paused", next.paused)
                 put("configured", configured)
+                put("controlEffective", controlEffective ?: JSONObject.NULL)
                 put("charging", plugged)
                 put("level", level ?: JSONObject.NULL)
                 put("action", action)

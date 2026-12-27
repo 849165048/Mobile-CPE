@@ -64,7 +64,9 @@ public final class RootMain {
                                 charge = ChargeControl.setChargingAllowed(
                                     chargeData.optBoolean("enabled", true));
                             } else {
-                                charge = ChargeControl.status(level, plugged, stopAt, resumeAt);
+                                charge = ChargeControl.status(
+                                    chargeData.optBoolean("enabled", false),
+                                    level, plugged, stopAt, resumeAt);
                             }
                             reply(new JSONObject().put("ok", true).put("charge", charge));
                             break;

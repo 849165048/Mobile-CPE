@@ -119,10 +119,12 @@ final class ChargeControl {
 
     private ChargeControl() { }
 
-    static synchronized JSONObject status(Integer level, Boolean plugged,
+    static synchronized JSONObject status(boolean enabled, Integer level, Boolean plugged,
                                          int stopAt, int resumeAt) throws JSONException {
         Scan scan = scan();
-        return buildStatus(scan, level, plugged, stopAt, resumeAt, "hold", null);
+        JSONObject result = buildStatus(scan, level, plugged, stopAt, resumeAt, "hold", null);
+        applyStatusPolicy(result, enabled, level, plugged, stopAt, resumeAt);
+        return result;
     }
 
     static synchronized JSONObject applyPolicy(boolean enabled, Integer level, Boolean plugged,
@@ -133,6 +135,8 @@ final class ChargeControl {
             JSONObject offline = buildStatus(scan, level, plugged, stopAt, resumeAt,
                 "offline", null, attempts);
             offline.put("chargerConnected", false);
+            offline.put("supported", hasWritableChargeControl(scan));
+            offline.put("policyEnabled", enabled);
             offline.put("reason", "未连接充电器，已跳过充电节点写入；插入后自动应用当前策略");
             return offline;
         }
@@ -252,21 +256,86 @@ final class ChargeControl {
             return failure(scan, level, plugged, stopAt, resumeAt,
                 "write-failed", error, attempts);
         }
+
+        Integer afterCurrent = batteryCurrentUa();
+        boolean chargeFlowing = isChargingCurrent(afterCurrent);
         JSONObject result = buildStatus(scan, level, plugged, stopAt, resumeAt, action, null, attempts);
+        result.put("supported", hasWritableChargeControl(scan));
+        result.put("policyEnabled", enabled);
+        result.put("controlEffective", !high || !chargeFlowing);
+        result.put("enabled", !high);
+        result.put("paused", high && !chargeFlowing);
+        result.put("chargingPaused", high && !chargeFlowing);
         if (enabled && online && level != null && level > resumeAt) {
             result.put("configured", true);
             result.put("policyArmed", true);
         }
-        result.put("policyEnabled", enabled);
-        result.put("enabled", !high);
-        result.put("paused", high);
-        result.put("chargingPaused", high);
-        if (warnings.length() > 0) {
+        if (high && chargeFlowing) {
+            result.put("readbackMismatch", true);
+            result.put("reason", "停充指令已写入，但电池仍有约 "
+                + (afterCurrent == null ? "未知" : (afterCurrent / 1000) + "mA")
+                + " 充电电流；厂商充电管理可能正在接管，应用会继续重试");
+        } else if (high) {
+            result.put("reason", "已停止电池充电，外部供电保持接入");
+        } else if (warnings.length() > 0) {
             result.put("readbackMismatch", true);
             result.put("warnings", warnings);
             result.put("reason", "控制值已写入；充电管理可能动态调整电流/限额，应用会持续按策略重试");
+        } else if (!enabled) {
+            result.put("reason", "智能充电已关闭，正在恢复原厂充电电流");
         }
         return result;
+    }
+
+    private static void applyStatusPolicy(JSONObject result, boolean enabled, Integer level,
+                                          Boolean plugged, int stopAt, int resumeAt)
+            throws JSONException {
+        boolean online = Boolean.TRUE.equals(plugged);
+        boolean high = enabled && online && level != null && level >= stopAt;
+        boolean low = online && level != null
+            && (level <= resumeAt || level <= SAFETY_RESUME_AT);
+        Integer current = batteryCurrentUa();
+        boolean chargeFlowing = isChargingCurrent(current);
+
+        result.put("supported", hasWritableChargeControl(scan()));
+        result.put("policyEnabled", enabled);
+        result.put("controlEffective", !high || !chargeFlowing);
+        result.put("enabled", !high);
+        result.put("paused", high && !chargeFlowing);
+        result.put("chargingPaused", high && !chargeFlowing);
+        result.put("policyArmed", enabled && online && level != null && level > resumeAt);
+
+        if (!online) {
+            result.put("reason", "未连接充电器；插入后自动应用当前策略");
+        } else if (high && chargeFlowing) {
+            result.put("reason", "停充指令持续重试中，但电池仍有约 "
+                + (current == null ? "未知" : (current / 1000) + "mA") + " 充电电流");
+        } else if (high) {
+            result.put("reason", "已停止电池充电，外部供电保持接入");
+        } else if (low) {
+            result.put("reason", "已到恢复电量，充电策略正在恢复");
+        } else if (enabled) {
+            result.put("reason", "智能充电运行中，达到 " + stopAt + "% 后停止");
+        } else {
+            result.put("reason", "智能充电已关闭，使用原厂充电策略");
+        }
+    }
+
+    private static boolean hasWritableChargeControl(Scan scan) {
+        for (Candidate candidate : scan.candidates) {
+            if (candidate.writable && candidate.kind != Kind.UNKNOWN) return true;
+        }
+        return false;
+    }
+
+    private static Integer batteryCurrentUa() {
+        return readInt(new File("/sys/class/power_supply/battery/current_now"));
+    }
+
+    private static boolean isChargingCurrent(Integer currentUa) {
+        // A small positive residual can be measurement noise or the charger's
+        // standby current. 50mA is well above the reported idle values.
+        return currentUa != null && currentUa > 50_000;
     }
 
     private static JSONObject applyThreshold(Scan scan, boolean enabled, Integer level,

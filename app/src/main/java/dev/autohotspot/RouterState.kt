@@ -30,7 +30,8 @@ data class ChargeControlState(
     val batteryStatus: String? = null,
     val stopThreshold: Int? = null,
     val resumeThreshold: Int? = null,
-    val configured: Boolean = false
+    val configured: Boolean = false,
+    val controlEffective: Boolean? = null
 )
 
 data class RouterState(
