@@ -24,6 +24,8 @@ internal class ChargeMonitor(context: Context) : AutoCloseable {
     private var lastPublished: ChargeControlState? = null
     private var lastErrorAt = 0L
     private var lastAction = "init"
+    private var lastApplyAt = 0L
+    private var lastApplySignature = ""
 
     fun start() {
         scope.launch {
@@ -39,10 +41,20 @@ internal class ChargeMonitor(context: Context) : AutoCloseable {
         val battery = Router.state.value
         val level = battery.batteryLevel
         val plugged = battery.batteryCharging
+        val signature = "${options.chargeLimitEnabled}|$level|$plugged"
+        val now = System.currentTimeMillis()
+        // Vendor charger-manager rewrites nodes roughly every 15s. Rewriting the
+        // same policy every 2.5s only creates noisy sysfs errors; a status poll is
+        // enough between ten-second enforcement cycles or policy/state changes.
+        val applyNow = now - lastApplyAt >= 10_000L || signature != lastApplySignature
+        if (applyNow) {
+            lastApplyAt = now
+            lastApplySignature = signature
+        }
 
         val reply = withTimeoutOrNull(9_000L) {
             val data = JSONObject()
-                .put("action", "apply")
+                .put("action", if (applyNow) "apply" else "status")
                 .put("enabled", options.chargeLimitEnabled)
                 .put("stopAt", STOP_AT)
                 .put("resumeAt", RESUME_AT)

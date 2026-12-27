@@ -185,20 +185,21 @@ final class ChargeControl {
         else action = "hold";
 
         String error = null;
+        JSONArray warnings = new JSONArray();
         if (limit != null && limit.writable) {
             Integer current = readInt(limit.file);
-            boolean percentLimit = current == null || current <= 100;
             Integer desired = null;
             if (restore) {
                 desired = restoreLimit();
-            } else if (online && level != null && level > resumeAt && percentLimit) {
-                // In the hysteresis band the kernel's percentage limit keeps
-                // charging from returning above the upper threshold.
+            } else if (online && level != null && level > resumeAt) {
+                // This vendor exposes charge_control_limit in microamps while the
+                // charger-manager also accepts the reference module's 80% stop command.
+                // It is therefore written as the percentage value on every poll.
                 desired = stopAt;
             }
             if (desired != null && (current == null || current != desired)) {
                 saveLimitOriginal(current, stopAt);
-                String writeError = writeVerified(limit, String.valueOf(desired), attempts);
+                String writeError = writeVerified(limit, String.valueOf(desired), attempts, false);
                 if (writeError != null) error = writeError;
             }
         }
@@ -214,16 +215,32 @@ final class ChargeControl {
                 desired = restoreCurrent();
             }
             if (desired != null && (current == null || current != desired)) {
-                String writeError = writeVerified(currentNode, String.valueOf(desired), attempts);
+                String writeError = writeVerified(currentNode, String.valueOf(desired), attempts, false);
                 if (writeError != null && error == null) error = writeError;
             }
         }
 
+        collectWarnings(attempts, warnings);
         if (error != null) {
             return failure(scan, level, plugged, stopAt, resumeAt,
                 "write-failed", error, attempts);
         }
-        return buildStatus(scan, level, plugged, stopAt, resumeAt, action, null, attempts);
+        JSONObject result = buildStatus(scan, level, plugged, stopAt, resumeAt, action, null, attempts);
+        if (enabled && online && level != null && level > resumeAt) {
+            result.put("configured", true);
+            result.put("policyArmed", true);
+        }
+        if (high) {
+            result.put("enabled", true);
+            result.put("paused", true);
+            result.put("chargingPaused", true);
+        }
+        if (warnings.length() > 0) {
+            result.put("readbackMismatch", true);
+            result.put("warnings", warnings);
+            result.put("reason", "控制值已写入；充电管理可能动态调整电流/限额，应用会持续按策略重试");
+        }
+        return result;
     }
 
     private static JSONObject applyThreshold(Scan scan, boolean enabled, Integer level,
@@ -822,10 +839,10 @@ final class ChargeControl {
     }
 
     private static int restoreLimit() {
-        if (persistedLimit == null) {
-            persistedLimit = loadInteger(ORIG_LIMIT_FILE);
-        }
-        return persistedLimit == null ? 0 : persistedLimit;
+        // The ZTE charger-manager treats 0 as "no active limit". Preserving the
+        // microamp ceiling here would restore a vendor-specific current cap
+        // instead of returning to the normal charging policy.
+        return 0;
     }
 
     private static Integer loadPositive(File file) {
@@ -857,6 +874,12 @@ final class ChargeControl {
 
     private static String writeVerified(Candidate candidate, String expected,
                                         JSONArray attempts) throws JSONException {
+        return writeVerified(candidate, expected, attempts, true);
+    }
+
+    private static String writeVerified(Candidate candidate, String expected,
+                                        JSONArray attempts, boolean exactReadback)
+            throws JSONException {
         String error = null;
         try (FileOutputStream out = new FileOutputStream(candidate.file)) {
             out.write(expected.getBytes(StandardCharsets.US_ASCII));
@@ -867,19 +890,21 @@ final class ChargeControl {
         }
 
         String actual = error == null ? read(candidate.file) : null;
+        String readbackError = null;
         if (error == null) {
             if (actual == null) {
-                error = "写入后无法回读节点";
+                readbackError = "写入后无法回读节点";
             } else if (isNumeric(expected) && isNumeric(actual.trim())) {
                 int requested = Integer.parseInt(expected.trim());
                 int readback = Integer.parseInt(actual.trim());
                 if (Math.abs(requested - readback) > 2) {
-                    error = "写入后回读值不一致：" + actual.trim();
+                    readbackError = "写入后回读值不一致：" + actual.trim();
                 }
             } else if (!actual.trim().equalsIgnoreCase(expected.trim())) {
-                error = "写入后回读值不一致：" + actual.trim();
+                readbackError = "写入后回读值不一致：" + actual.trim();
             }
         }
+        if (readbackError != null && exactReadback) error = readbackError;
 
         JSONObject attempt = new JSONObject();
         attempt.put("path", candidate.file.getAbsolutePath())
@@ -887,6 +912,9 @@ final class ChargeControl {
             .put("requested", expected)
             .put("actual", actual == null ? JSONObject.NULL : actual.trim())
             .put("error", error == null ? JSONObject.NULL : error);
+        if (readbackError != null && !exactReadback) {
+            attempt.put("warning", readbackError);
+        }
         attempts.put(attempt);
         if (error == null) {
             cachedPath = candidate.file.getAbsolutePath();
@@ -894,6 +922,17 @@ final class ChargeControl {
             revision++;
         }
         return error;
+    }
+
+    private static void collectWarnings(JSONArray attempts, JSONArray warnings) throws JSONException {
+        for (int i = 0; i < attempts.length(); i++) {
+            JSONObject attempt = attempts.optJSONObject(i);
+            if (attempt == null) continue;
+            String warning = attempt.optString("warning", "");
+            if (!warning.isEmpty()) {
+                warnings.put(attempt.optString("path", "charge node") + ": " + warning);
+            }
+        }
     }
 
     private static boolean isNumeric(String value) {
