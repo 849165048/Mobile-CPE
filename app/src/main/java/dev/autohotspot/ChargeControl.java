@@ -108,10 +108,13 @@ final class ChargeControl {
 
     private static final int SAFETY_RESUME_AT = 10;
     private static final int FALLBACK_CHARGE_CURRENT_UA = 1_000_000;
+    private static final int FALLBACK_INPUT_CURRENT_UA = 1_100_000;
     private static final File STORE_DIR = new File("/data/adb/mcpe_charge");
     private static final File ORIG_CURRENT_FILE = new File(STORE_DIR, "orig_ichg");
+    private static final File ORIG_INPUT_FILE = new File(STORE_DIR, "orig_iin");
     private static final File ORIG_LIMIT_FILE = new File(STORE_DIR, "orig_limit");
     private static Integer persistedCurrent;
+    private static Integer persistedInput;
     private static Integer persistedLimit;
 
     private ChargeControl() { }
@@ -167,10 +170,15 @@ final class ChargeControl {
                                                       JSONArray attempts) throws JSONException {
         Candidate limit = first(scan.candidates, Kind.CHARGE_LIMIT);
         List<Candidate> currentNodes = new ArrayList<>();
+        List<Candidate> inputNodes = new ArrayList<>();
         for (Candidate candidate : scan.candidates) {
             if (candidate.kind == Kind.CURRENT) currentNodes.add(candidate);
+            if (candidate.kind == Kind.LIMIT
+                && candidate.file.getName().equals("input_current_limit")) {
+                inputNodes.add(candidate);
+            }
         }
-        if (limit == null && currentNodes.isEmpty()) return null;
+        if (limit == null && currentNodes.isEmpty() && inputNodes.isEmpty()) return null;
 
         boolean online = plugged != null && plugged;
         boolean high = enabled && online && level != null && level >= stopAt;
@@ -220,6 +228,25 @@ final class ChargeControl {
             }
         }
 
+        // The Unisoc charger manager can leave input_current_limit at zero after
+        // the high-SOC policy runs. Restoring ICHG alone is then insufficient.
+        for (Candidate inputNode : inputNodes) {
+            if (!inputNode.writable) continue;
+            Integer current = readInt(inputNode.file);
+            if (current != null && current > 100_000) saveInputOriginal(current);
+            if (current != null && current < 0) continue;
+
+            Integer desired = null;
+            if (restore || (enabled && online && !high
+                && current != null && current == 0)) {
+                desired = restoreInput();
+            }
+            if (desired != null && (current == null || current != desired)) {
+                String writeError = writeVerified(inputNode, String.valueOf(desired), attempts, false);
+                if (writeError != null && error == null) error = writeError;
+            }
+        }
+
         collectWarnings(attempts, warnings);
         if (error != null) {
             return failure(scan, level, plugged, stopAt, resumeAt,
@@ -230,11 +257,10 @@ final class ChargeControl {
             result.put("configured", true);
             result.put("policyArmed", true);
         }
-        if (high) {
-            result.put("enabled", true);
-            result.put("paused", true);
-            result.put("chargingPaused", true);
-        }
+        result.put("policyEnabled", enabled);
+        result.put("enabled", !high);
+        result.put("paused", high);
+        result.put("chargingPaused", high);
         if (warnings.length() > 0) {
             result.put("readbackMismatch", true);
             result.put("warnings", warnings);
@@ -819,6 +845,18 @@ final class ChargeControl {
         writeStored(ORIG_CURRENT_FILE, current);
     }
 
+    private static void saveInputOriginal(Integer current) {
+        if (current == null || current <= 100_000) return;
+        if (persistedInput != null && persistedInput > 0) return;
+        Integer stored = loadPositive(ORIG_INPUT_FILE);
+        if (stored != null) {
+            persistedInput = stored;
+            return;
+        }
+        persistedInput = current;
+        writeStored(ORIG_INPUT_FILE, current);
+    }
+
     private static void saveLimitOriginal(Integer current, int highThreshold) {
         if (current == null || current == highThreshold) return;
         if (persistedLimit != null) return;
@@ -836,6 +874,13 @@ final class ChargeControl {
             persistedCurrent = loadPositive(ORIG_CURRENT_FILE);
         }
         return persistedCurrent == null ? FALLBACK_CHARGE_CURRENT_UA : persistedCurrent;
+    }
+
+    private static int restoreInput() {
+        if (persistedInput == null) {
+            persistedInput = loadPositive(ORIG_INPUT_FILE);
+        }
+        return persistedInput == null ? FALLBACK_INPUT_CURRENT_UA : persistedInput;
     }
 
     private static int restoreLimit() {
