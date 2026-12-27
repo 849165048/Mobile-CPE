@@ -44,7 +44,16 @@ public final class RootMain {
                             reply(new JSONObject().put("ok", true).put("protection", backgroundLease.sync(context, protection)));
                             break;
                         case "thermal": reply(ThermalProbe.read(true)); break;
-                case "power": reply(PowerProbe.read()); break;
+                        case "power": reply(PowerProbe.read()); break;
+                        case "charge": {
+                            JSONObject chargeData = request.optJSONObject("data");
+                            if (chargeData == null) chargeData = new JSONObject();
+                            JSONObject charge = "set".equals(chargeData.optString("action", "status"))
+                                ? ChargeControl.setChargingAllowed(chargeData.optBoolean("enabled", true))
+                                : ChargeControl.status();
+                            reply(new JSONObject().put("ok", true).put("charge", charge));
+                            break;
+                        }
                         case "stat": reply(new JSONObject().put("ok", true).put("line", cpuStatLine())); break;
                         case "start": reply(change(request.getInt("type"), true)); break;
                         case "stop": reply(change(request.getInt("type"), false)); break;

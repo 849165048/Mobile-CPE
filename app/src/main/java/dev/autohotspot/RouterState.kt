@@ -14,8 +14,20 @@ data class Options(
     val burnInProtection: Boolean = true,
     val vpnSharing: Boolean = true,
     val frameworkGuardian: Boolean = true,
-    val desired: Set<Sharing> = setOf(Sharing.WIFI), val pendingStops: Set<Sharing> = emptySet()
+    val desired: Set<Sharing> = setOf(Sharing.WIFI), val pendingStops: Set<Sharing> = emptySet(),
+    val chargeLimitEnabled: Boolean = false
 )
+data class ChargeControlState(
+    val supported: Boolean? = null,
+    val chargingAllowed: Boolean = true,
+    val paused: Boolean = false,
+    val charging: Boolean = false,
+    val level: Int? = null,
+    val reason: String? = null,
+    val path: String? = null,
+    val revision: Long = 0
+)
+
 data class RouterState(
     val running: Boolean = false, val root: Boolean = false, val fresh: Boolean = false,
     val active: Set<Sharing> = emptySet(), val clients: Int? = null,
@@ -30,6 +42,7 @@ data class RouterState(
     val memUsedMb: Int? = null, val memTotalMb: Int? = null,
     val estimateTargetMillis: Long? = null, val estimateCharging: Boolean = false,
     val cellular: CellularInfo = CellularInfo(),
+    val charge: ChargeControlState = ChargeControlState(),
     val status: String = "正在连接 Root", val events: List<String> = emptyList(),
     val ethernetSupported: Boolean = android.os.Build.VERSION.SDK_INT >= 30,
     val usbConnected: Boolean = false, val ethernetConnected: Boolean = false,

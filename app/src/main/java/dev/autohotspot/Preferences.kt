@@ -30,6 +30,7 @@ class Preferences private constructor(context: Context) {
         forceHome = prefs.getBoolean("forceHome", false),
         vpnSharing = prefs.getBoolean("vpnSharing", true),
         frameworkGuardian = prefs.getBoolean("frameworkGuardian", true),
+        chargeLimitEnabled = prefs.getBoolean("chargeLimit", defaults.chargeLimitEnabled),
         desired = Sharing.entries.filter { prefs.getBoolean("want_${it.type}", it in defaults.desired) }.toSet(),
         pendingStops = Sharing.entries.filter { prefs.getBoolean("stop_${it.type}", false) }.toSet()
     )
@@ -45,6 +46,7 @@ class Preferences private constructor(context: Context) {
             if (before.forceHome != next.forceHome) putBoolean("forceHome", next.forceHome)
             if (before.vpnSharing != next.vpnSharing) putBoolean("vpnSharing", next.vpnSharing)
             if (before.frameworkGuardian != next.frameworkGuardian) putBoolean("frameworkGuardian", next.frameworkGuardian)
+            if (before.chargeLimitEnabled != next.chargeLimitEnabled) putBoolean("chargeLimit", next.chargeLimitEnabled)
             Sharing.entries.forEach { mode ->
                 if ((mode in before.desired) != (mode in next.desired)) putBoolean("want_${mode.type}", mode in next.desired)
                 if ((mode in before.pendingStops) != (mode in next.pendingStops)) putBoolean("stop_${mode.type}", mode in next.pendingStops)
@@ -52,6 +54,7 @@ class Preferences private constructor(context: Context) {
         }.commit()) { "无法保存配置" }
         AppDiagnostics.record("config.changed", JSONObject().put("enabled", next.enabled).put("boot", next.boot)
             .put("recover", next.recover).put("frameworkGuardian", next.frameworkGuardian).put("vpnSharing", next.vpnSharing)
+            .put("chargeLimitEnabled", next.chargeLimitEnabled)
             .put("desired", org.json.JSONArray(next.desired.map { it.name }))
             .put("pendingStops", org.json.JSONArray(next.pendingStops.map { it.name })))
     }

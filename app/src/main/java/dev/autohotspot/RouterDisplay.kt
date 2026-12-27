@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.semantics.contentDescription
@@ -47,7 +48,8 @@ private val DisplayRule = Color(0xFF36525B)
 private val DisplayConnected = Color(0xFF64DC94)
 
 @Composable internal fun RouterDisplay(state: RouterState, options: Options, openSettings: () -> Unit,
-                                     changeSharing: (Sharing, Boolean) -> Unit) {
+                                     changeSharing: (Sharing, Boolean) -> Unit,
+                                     changeCharge: (Boolean) -> Unit) {
     val burnInOffset = rememberBurnInOffset(options.burnInProtection)
     val shiftInset = with(LocalDensity.current) { BurnInPath.RADIUS_PX.toDp() }
     Box(Modifier.fillMaxSize().combinedClickable(
@@ -150,6 +152,42 @@ private val DisplayConnected = Color(0xFF64DC94)
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             toggle()
                         }
+                    }
+                    val chargeChecked = options.chargeLimitEnabled && state.charge.supported != false
+                    val chargePaused = state.charge.paused && state.batteryCharging
+                    val chargeTint = when {
+                        chargePaused -> Color(0xFFFFC46B)
+                        chargeChecked -> DisplayConnected
+                        else -> Color.White
+                    }
+                    val chargeStatus = when {
+                        !chargeChecked -> "未开启"
+                        state.charge.supported == false -> "当前机型不支持"
+                        chargePaused -> "已暂停充电"
+                        state.batteryCharging -> "充电中"
+                        else -> "待机"
+                    }
+                    val chargeToggle: @Composable () -> Unit = {
+                        Switch(chargeChecked, changeCharge,
+                            modifier = Modifier.semantics {
+                                contentDescription = "智能充电"
+                                stateDescription = chargeStatus
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF4EC3F0),
+                                checkedThumbColor = Color.White, checkedBorderColor = Color.Transparent,
+                                uncheckedTrackColor = Color(0xEB2C343A), uncheckedBorderColor = Color(0x29FFFFFF),
+                                uncheckedThumbColor = Color.White))
+                    }
+                    if (landscape) Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                        ChargeIcon(chargeTint, chargeStatus)
+                        chargeToggle()
+                    } else Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ChargeIcon(chargeTint, chargeStatus)
+                        Text("充电", fontSize = 12.sp, lineHeight = 15.sp, color = Color(0xFFDCE8F2),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        chargeToggle()
                     }
                 }
             }
@@ -449,6 +487,36 @@ private fun batteryTint(level: Int?, charging: Boolean): Color = when {
         }
     }
 }
+@Composable private fun ChargeIcon(tint: Color, status: String) {
+    Canvas(Modifier.size(28.dp).semantics {
+        contentDescription = "智能充电"
+        stateDescription = status
+    }) {
+        withTransform({ scale(size.width / 24f, size.height / 24f, Offset.Zero) }) {
+            val shield = Path().apply {
+                moveTo(12f, 3f)
+                lineTo(20f, 6f)
+                lineTo(20f, 12f)
+                cubicTo(20f, 16.5f, 16.5f, 19.8f, 12f, 21f)
+                cubicTo(7.5f, 19.8f, 4f, 16.5f, 4f, 12f)
+                lineTo(4f, 6f)
+                close()
+            }
+            drawPath(shield, tint, style = Stroke(width = 1.7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            val bolt = Path().apply {
+                moveTo(13.2f, 7.2f)
+                lineTo(9.4f, 12.6f)
+                lineTo(11.5f, 12.6f)
+                lineTo(10.7f, 16.8f)
+                lineTo(14.7f, 11.2f)
+                lineTo(12.5f, 11.2f)
+                close()
+            }
+            drawPath(bolt, tint)
+        }
+    }
+}
+
 @Composable private fun SignalBars(level: Int?) {
     Canvas(Modifier.size(44.dp, 28.dp)) {
         for (index in 0..3) {

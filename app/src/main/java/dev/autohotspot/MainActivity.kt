@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
     private var battery: BatteryMonitor? = null
     private var thermal: ThermalMonitor? = null
     private var system: SystemMonitor? = null
+    private var charge: ChargeMonitor? = null
     override fun onResume() {
         super.onResume()
         Preferences.get(this).refresh()
@@ -104,6 +105,7 @@ class MainActivity : ComponentActivity() {
         battery = BatteryMonitor(this).also { it.start() }
         thermal = ThermalMonitor(this)
         system = SystemMonitor(this)
+        charge = ChargeMonitor(this).also { it.start() }
         if (preferences.read().enabled) startGuardian()
         setContent {
             MaterialTheme(colorScheme = Palette) {
@@ -151,7 +153,22 @@ class MainActivity : ComponentActivity() {
                     SettingsActions(::save, XposedConnection::syncAndRequest, ::openSystem,
                         { permission.launch(arrayOf(Manifest.permission.READ_PHONE_STATE)) }, ::copyDiagnostics, ::viewSource,
                         ::openOriginalHome))
-                else RouterDisplay(state, options, { settings = true }, { mode, enabled -> save { it.withSharing(mode, enabled) } })
+                else RouterDisplay(
+                    state, options, { settings = true },
+                    { mode, enabled -> save { it.withSharing(mode, enabled) } },
+                    { enabled ->
+                        if (enabled && state.charge.supported == false) {
+                            Toast.makeText(
+                                this,
+                                state.charge.reason ?: "当前机型不支持充电节点控制",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            Router.event("智能充电不可用：${state.charge.reason ?: "未找到可写节点"}")
+                        } else {
+                            save { it.copy(chargeLimitEnabled = enabled) }
+                        }
+                    }
+                )
                 UpdateHost(this@MainActivity)
             }
         }
@@ -161,6 +178,7 @@ class MainActivity : ComponentActivity() {
         battery?.close(); battery = null
         thermal?.close(); thermal = null
         system?.close(); system = null
+        charge?.close(); charge = null
         super.onDestroy()
     }
 }
