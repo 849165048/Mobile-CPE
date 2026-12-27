@@ -72,6 +72,7 @@ final class RootCellularBackend implements AutoCloseable {
                 .put("signalLevel", radio.has("signalLevel") ? radio.optInt("signalLevel") : JSONObject.NULL)
                 .put("radioSource", radio.optString("source", "telephony"))
                 .put("ambr", ambr == null ? JSONObject.NULL : new JSONObject(ambr.toString()));
+            return state;
         } catch (Exception | LinkageError unavailable) {
             reset(-1); return unavailable("UNAVAILABLE", unavailable);
         }
@@ -127,7 +128,7 @@ final class RootCellularBackend implements AutoCloseable {
         return result;
     }
 
-    private JSONObject telephonyDump() {
+    private JSONObject telephonyDump() throws Exception {
         long now = SystemClock.elapsedRealtime();
         if (telephonyDump != null && now - dumpAt < 30_000L) return telephonyDump;
         JSONObject result = new JSONObject();
