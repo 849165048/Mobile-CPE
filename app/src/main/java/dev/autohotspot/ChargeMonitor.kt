@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -51,7 +52,6 @@ internal class ChargeMonitor(context: Context) : AutoCloseable {
             }
             val current = lastPublished ?: ChargeControlState()
             publish(current.copy(
-                enabled = options.chargeLimitEnabled,
                 charging = plugged,
                 level = level,
                 reason = "Root 通道暂不可用，将自动重试"

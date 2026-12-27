@@ -51,7 +51,7 @@ internal class ThermalMonitor(context: Context) : AutoCloseable {
         var failure: Reading? = null
         val directReply = runCatching { ThermalProbe.read(false) }.getOrNull()
         probe(directReply)?.let { direct ->
-            if (direct.celsius != null) return it.copy(detail = directReply)
+            if (direct.celsius != null) return direct.copy(detail = directReply)
             failure = direct.copy(detail = directReply)
         }
 
@@ -156,7 +156,7 @@ internal class ThermalMonitor(context: Context) : AutoCloseable {
             put("celsius", reading.celsius ?: JSONObject.NULL)
             reading.reason?.let { put("reason", it) }
             reading.detail?.optJSONArray("zones")?.let { put("zones", it) }
-            reading.detail?.optString("shell").takeIf { it.isNotEmpty() }?.let { put("shell", it) }
+            reading.detail?.optString("shell")?.takeIf { it.isNotEmpty() }?.let { put("shell", it) }
         })
     }
 
