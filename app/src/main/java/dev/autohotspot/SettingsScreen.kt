@@ -64,7 +64,10 @@ internal class SettingsActions(
                     Text(cellularStatus(radio.channelStatus), fontSize = 12.sp, color = Muted)
                     radio.carriers.forEach { Text(it.detail, fontSize = 13.sp) }
                     Text(radio.limit, fontWeight = FontWeight.SemiBold)
-                    Text(radio.ambr?.let { "${it.kind} · 网络下发上限" } ?: cellularStatus(radio.ambrStatus), fontSize = 12.sp, color = Muted)
+                    Text(radio.ambr?.let { "${it.kind} · 网络下发上限" } ?: when (radio.ambrStatus) {
+                        "UNSUPPORTED" -> "当前基带/Modem 不支持 AMBR 速率上限查询"
+                        else -> cellularStatus(radio.ambrStatus)
+                    }, fontSize = 12.sp, color = Muted)
                 }
                 Section("桌面模式") {
                     Setting("设为默认桌面", when {

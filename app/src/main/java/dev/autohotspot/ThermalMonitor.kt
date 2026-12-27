@@ -15,7 +15,12 @@ import java.util.concurrent.TimeUnit
  * a CPU zone at all.
  */
 internal class ThermalMonitor(context: Context) : AutoCloseable {
-    private data class Reading(val celsius: Double?, val source: String, val reason: String?)
+    private data class Reading(
+        val celsius: Double?,
+        val source: String,
+        val reason: String?,
+        val detail: JSONObject? = null
+    )
 
     private val app = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -43,11 +48,29 @@ internal class ThermalMonitor(context: Context) : AutoCloseable {
     }
 
     private suspend fun readOnce(): Reading {
-        probe(runCatching { ThermalProbe.read(false) }.getOrNull())?.let { return it }
-        shellReading()?.let { return it }
+        var failure: Reading? = null
+        val directReply = runCatching { ThermalProbe.read(false) }.getOrNull()
+        probe(directReply)?.let { direct ->
+            if (direct.celsius != null) return it.copy(detail = directReply)
+            failure = direct.copy(detail = directReply)
+        }
+
+        // A failed ordinary sysfs probe must not stop the root HAL/helper path.
+        shellReading()?.let { shell ->
+            if (shell.celsius != null) return shell
+            if (failure == null || failure?.source == "unavailable") failure = shell
+        }
+
         val client = root ?: runCatching { RootClient(app) }.getOrNull()?.also { root = it }
-            ?: return Reading(null, "unavailable", "Root 通道不可用")
-        return probe(client.request("thermal")) ?: Reading(null, "unavailable", "Root 回包无温度字段")
+        if (client == null) {
+            return failure ?: Reading(null, "unavailable", "Root 通道不可用")
+        }
+
+        val rootReply = runCatching { client.request("thermal") }.getOrNull()
+        val rootReading = probe(rootReply)
+        if (rootReading?.celsius != null) return rootReading.copy(detail = rootReply)
+        if (rootReading != null) failure = rootReading.copy(detail = rootReply)
+        return failure ?: Reading(null, "unavailable", "Root 回包无温度字段", rootReply)
     }
 
     private var shellTriedAt = 0L
@@ -74,7 +97,13 @@ internal class ThermalMonitor(context: Context) : AutoCloseable {
                 }
                 process.inputStream.bufferedReader().use { it.readText() }
             }.getOrNull() ?: return@withContext null
-            pickShellZone(output)
+            val detail = JSONObject().put("shell", output.take(4000))
+            val picked = pickShellZone(output)
+            return@withContext if (picked != null) {
+                picked.copy(detail = detail)
+            } else {
+                Reading(null, "su-shell", "Root shell 未解析出可读温度节点", detail)
+            }
         }
     }
 
@@ -126,6 +155,8 @@ internal class ThermalMonitor(context: Context) : AutoCloseable {
             put("source", reading.source)
             put("celsius", reading.celsius ?: JSONObject.NULL)
             reading.reason?.let { put("reason", it) }
+            reading.detail?.optJSONArray("zones")?.let { put("zones", it) }
+            reading.detail?.optString("shell").takeIf { it.isNotEmpty() }?.let { put("shell", it) }
         })
     }
 

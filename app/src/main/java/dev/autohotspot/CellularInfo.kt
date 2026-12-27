@@ -33,7 +33,15 @@ data class CellularInfo(val subscription: Int = -1, val slot: Int = -1,
             if (isEmpty()) add(if (nr == 1) "NR 1CC" else "LTE 1CC")
         }.joinToString(" + ")
     }
-    val limit get() = ambr?.summary ?: "签约 —"
+    val limit get() = ambr?.summary ?: when (ambrStatus) {
+        "UNSUPPORTED" -> if (channelsKnown) "速率上限：基带不支持查询" else "速率上限不支持"
+        "NO_CONTEXT" -> "速率上限：无活跃连接"
+        "NO_AMBR" -> "速率上限：网络未下发"
+        "STALE" -> "速率上限：已过期"
+        "NO_SIM" -> "无可用数据 SIM"
+        "ROOT_UNAVAILABLE", "PAUSED" -> "速率上限：读取暂停"
+        else -> "签约 —"
+    }
     companion object {
         fun parse(raw: JSONObject, now: Long): CellularInfo {
             val sub = raw.optInt("subscription", -1)
