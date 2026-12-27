@@ -93,8 +93,18 @@ final class RootCellularBackend implements AutoCloseable {
                         if (value >= -160 && value <= -20) dbm = Math.max(dbm, value);
                     }
                 } else {
-                    int legacyDbm = strength.getDbm();
-                    if (legacyDbm >= -160 && legacyDbm <= -20) dbm = legacyDbm;
+                    // Some vendor frameworks hide SignalStrength#getDbm from the
+                    // SDK stub even though the method exists on the device.
+                    try {
+                        java.lang.reflect.Method getDbm = strength.getClass().getMethod("getDbm");
+                        Object legacy = getDbm.invoke(strength);
+                        if (legacy instanceof Integer) {
+                            int legacyDbm = (Integer) legacy;
+                            if (legacyDbm >= -160 && legacyDbm <= -20) dbm = legacyDbm;
+                        }
+                    } catch (Exception ignored) {
+                        // dumpsys telephony.registry provides the fallback.
+                    }
                 }
             }
         } catch (Exception | LinkageError ignored) {

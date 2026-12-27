@@ -1,5 +1,6 @@
 package dev.autohotspot;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -41,7 +42,7 @@ final class ChargeControl {
 
     private ChargeControl() { }
 
-    static synchronized JSONObject status() {
+    static synchronized JSONObject status() throws JSONException {
         List<Candidate> candidates = scan();
         Candidate selected = choose(candidates, cachedPath);
         JSONObject result = base(candidates);
@@ -65,7 +66,7 @@ final class ChargeControl {
         return result;
     }
 
-    static synchronized JSONObject setChargingAllowed(boolean allowed) {
+    static synchronized JSONObject setChargingAllowed(boolean allowed) throws JSONException {
         List<Candidate> candidates = scan();
         Candidate preferred = choose(candidates, cachedPath);
         if (preferred != null) candidates.remove(preferred);
@@ -102,7 +103,7 @@ final class ChargeControl {
         return result;
     }
 
-    private static JSONObject base(List<Candidate> candidates) {
+    private static JSONObject base(List<Candidate> candidates) throws JSONException {
         int writable = 0;
         for (Candidate candidate : candidates) if (candidate.file.canWrite()) writable++;
         return new JSONObject()
