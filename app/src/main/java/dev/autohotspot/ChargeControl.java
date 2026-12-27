@@ -761,7 +761,7 @@ final class ChargeControl {
         if (kind == Kind.THRESHOLD_END || kind == Kind.THRESHOLD_START
             || kind == Kind.LIMIT || kind == Kind.CHARGE_LIMIT
             || kind == Kind.CURRENT) {
-            Integer number = readInt(raw);
+            Integer number = parseInt(raw);
             if (number == null) return null;
             return number > 0;
         }
@@ -769,7 +769,10 @@ final class ChargeControl {
     }
 
     private static Integer readInt(File file) {
-        String raw = read(file);
+        return parseInt(read(file));
+    }
+
+    private static Integer parseInt(String raw) {
         if (raw == null) return null;
         try {
             return Integer.valueOf(raw.trim());
@@ -926,6 +929,10 @@ final class ChargeControl {
     private static String restoreBehavior() {
         return savedBehavior == null || savedBehavior.trim().isEmpty()
             ? "auto" : savedBehavior.trim();
+    }
+
+    private static String read(String path) {
+        return read(new File(path));
     }
 
     private static String read(File file) {
