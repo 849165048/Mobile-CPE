@@ -126,6 +126,13 @@ final class ChargeControl {
                                               int stopAt, int resumeAt) throws JSONException {
         Scan scan = scan();
         JSONArray attempts = new JSONArray();
+        if (plugged != null && !plugged) {
+            JSONObject offline = buildStatus(scan, level, plugged, stopAt, resumeAt,
+                "offline", null, attempts);
+            offline.put("chargerConnected", false);
+            offline.put("reason", "未连接充电器，已跳过充电节点写入；插入后自动应用当前策略");
+            return offline;
+        }
         JSONObject result = applyUnisocChargeManager(
             scan, enabled, level, plugged, stopAt, resumeAt, attempts);
         if (result == null) {
@@ -682,9 +689,11 @@ final class ChargeControl {
     }
 
     private static boolean isCurrentOverride(String name) {
-        return name.equals("constant_charge_current")
+        // current_max is a hardware ceiling, not the active charge-current setpoint.
+        return !name.contains("current_max")
+            && (name.equals("constant_charge_current")
             || name.contains("constant_charge_current")
-            || name.equals("charge_current");
+            || name.equals("charge_current"));
     }
 
     private static Kind kindOf(String name) {
